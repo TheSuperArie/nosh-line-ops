@@ -111,6 +111,7 @@ if PLF and not TEST:  # רק דרשות מהפלייליסטים של הסדרה
         sys.exit(0)
     print(f"::notice title={LABEL} playlist::{vid} in {found}")
 ok = False
+errs = []
 # קודם עם עוגיות, ואם יוטיוב חוסם (403) - גם בלי עוגיות
 for cookies, client in [(True, None), (True, "web_safari"), (True, "mweb"), (True, "tv"),
                         (False, None), (False, "tv"), (False, "web_safari"), (False, "mweb"), (False, "tv_simply")]:
@@ -127,7 +128,15 @@ for cookies, client in [(True, None), (True, "web_safari"), (True, "mweb"), (Tru
         ok = True
         print(f"::notice title={LABEL} client::{client or 'default'} cookies={cookies}")
         break
-    print(f"::warning title={LABEL} {client or 'default'} cookies={cookies}::{(r.stderr or r.stdout).strip()[-300:]}")
+    errs.append((r.stderr or r.stdout).strip())
+    print(f"::warning title={LABEL} {client or 'default'} cookies={cookies}::{errs[-1][-300:]}")
+GONE = ("Video unavailable", "Private video", "has been removed", "This video is no longer available")
+if not ok and errs and all(any(g in e for g in GONE) for e in errs):
+    # (29/11) הסרטון נמחק/הוסתר - מסמנים כבוצע כדי שהשרת לא ינסה שוב, ויוצאים בלי כישלון (בלי מייל)
+    if not TEST:
+        ym("UploadTextFile", what=DONE, contents=json.dumps((done + [vid])[-60:]))
+    print(f"::notice title={LABEL} skip::{vid} לא זמין ביוטיוב (נמחק/הוסתר) - מדלגים ולא מנסים שוב")
+    sys.exit(0)
 if not ok:
     sys.exit(1)
 intro = ""

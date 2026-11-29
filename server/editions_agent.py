@@ -28,7 +28,9 @@ SELFTEST_CH = ("13",)  # 12 כבר עבר בבדיקה (19/11) - לא מעמיס
 # יום: 0=שני ... 4=שישי 5=שבת 6=ראשון. החלון מתחיל בשעה h1 ביום שברשימה ונמשך עד h2 בבוקר שאחריו.
 SUN_THU, SAT = (6, 0, 1, 2, 3), (5,)
 JOBS = [  # (מזהה, ערוץ, מה לחפש, ימים, (h1, h2), תיקייה, כמה לשמור, תווית)
-    ("ED12", "12", "https://www.mako.co.il/mako-vod-channel2-news/main-newscast", SUN_THU + SAT, (21, 3), "/2/3", 15, "מהדורה 12"),
+    ("ED12", "12", "https://www.mako.co.il/mako-vod-channel2-news/main-newscast", SUN_THU, (21, 3), "/2/3", 15, "מהדורה 12"),
+    # (29/11) במוצ"ש המהדורה של 12 היא "חדשות סוף השבוע" - תוכנית נפרדת במאקו (לא main-newscast), לכן לא נמצאה
+    ("ED12S", "12", "חדשות סוף השבוע", SAT, (20, 3), "/2/3", 15, "מהדורה 12"),
     ("ED13", "13", "המהדורה המרכזית", SUN_THU, (21, 3), "/2/3", 15, "מהדורה 13"),
     ("ED13S", "13", "מהדורת השבת", SAT, (20, 3), "/2/3", 15, "מהדורה 13"),
     ("DRUCKER", "13", "@drucker", SUN_THU, (20, 3), "/2/2", 15, "רביב דרוקר"),
@@ -516,6 +518,10 @@ def cycle(st):
             continue
         start = datetime(ev.year, ev.month, ev.day, tzinfo=IL) + timedelta(days=FROM_DAY.get(jid, 0))
         if ts and ts < start.timestamp():
+            if js.get("old") != str(ev):  # פעם אחת בערב - כדי שיהיה רואים בדוח שבדק
+                js["old"] = str(ev)
+                log(jid, "עוד אין פרק של הערב, האחרון:", title[:60])
+                save(st)
             continue  # הפרק האחרון הוא מערב קודם - של הערב עוד לא עלה
         if not ts and not js["done"]:  # בלי תאריך ובלי היסטוריה: רק זוכרים את מה שקיים, לא מעלים
             js["done"] = [eid]
