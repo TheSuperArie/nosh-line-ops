@@ -49,6 +49,8 @@ try:
                                              timeout=60).read().decode() or "[]")
 except Exception:  # noqa: BLE001
     done = []
+if not isinstance(done, list):  # (30/11) ימות החזירה פעם הודעת שגיאה (dict) במקום הרשימה -> הריצה נכשלה אחרי העלאה
+    done = []
 if day in done and not TEST:
     note(f"{day} כבר הוקלט")
     sys.exit(0)

@@ -137,6 +137,14 @@ if not ok and errs and all(any(g in e for g in GONE) for e in errs):
         ym("UploadTextFile", what=DONE, contents=json.dumps((done + [vid])[-60:]))
     print(f"::notice title={LABEL} skip::{vid} לא זמין ביוטיוב (נמחק/הוסתר) - מדלגים ולא מנסים שוב")
     sys.exit(0)
+RETRY = int(os.environ.get("RETRY") or 0)
+if not ok and (os.environ.get("WATCH") == "1" or RETRY) and RETRY < 6:
+    # (30/11) במצב "מחכה מוכן" הפרק נתפס דקה אחרי שעלה, ולפעמים יוטיוב עוד לא הכין את הפורמטים
+    # ("Requested format is not available") - מחכים 2 דק' ומנסים שוב, עד 6 פעמים
+    import time
+    print(f"::notice title={LABEL} retry::ניסיון {RETRY + 1}/6 בעוד 2 דק'", flush=True)
+    time.sleep(120)
+    sys.exit(subprocess.run([sys.executable, __file__], env={**os.environ, "VID": vid, "WATCH": "", "RETRY": str(RETRY + 1)}).returncode)
 if not ok:
     sys.exit(1)
 intro = ""
