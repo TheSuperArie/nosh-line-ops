@@ -23,6 +23,29 @@ for c in os.environ.get("INSPECT", "").split(";"):
                 r = call("FileAction", action="move", what=f"ivr2:{a}/{nm}", target=f"ivr2:{b}/{nm}")
                 n += r.get("responseStatus") == "OK"
         print("CAT mvall", a, b, "moved", n)
+    elif c.startswith("nobeep "):  # nobeep /path - בכל שלוחות השמעת הקבצים מתחת לנתיב: play_beep=no (בלי צפצוף בין הודעות)
+        SKIPD = {"Log", "Messages", "Points", "Star", "Trash", "AgentCode"}
+        stack, changed, seen = [c[7:].strip().rstrip("/") or ""], [], 0
+        while stack:
+            cur = stack.pop()
+            d = call("GetIVR2Dir", path="ivr2:" + (cur or "/"))
+            for x in d.get("dirs") or []:
+                nm = x.get("name") or ""
+                if nm and nm not in SKIPD:
+                    stack.append(cur + "/" + nm)
+            if not any((x.get("name") or "") == "ext.ini" for x in d.get("ini") or []):
+                continue
+            ini = call("GetTextFile", what=f"ivr2:{cur or ''}/ext.ini").get("contents") or ""
+            if not re.search(r"(?m)^type=playfile\s*$", ini):
+                continue
+            seen += 1
+            if re.search(r"(?m)^play_beep=no\s*$", ini):
+                continue
+            lines = [ln for ln in ini.splitlines() if not ln.startswith("play_beep=")] + ["play_beep=no"]
+            r = urllib.request.urlopen(urllib.request.Request(API + "UploadTextFile", data=urllib.parse.urlencode(
+                {"token": KEY, "what": f"ivr2:{cur}/ext.ini", "contents": "\n".join(lines)}).encode()), timeout=60)
+            changed.append((cur, json.loads(r.read().decode()).get("responseStatus")))
+        print("CAT nobeep playfile", seen, "changed", len(changed), changed)
     elif c.startswith("keys "):  # keys path - שמות בכל רשימה בתשובת GetIVR2Dir
         d = call("GetIVR2Dir", path="ivr2:" + c[5:])
         print("CAT keys", c[5:], {k: [x.get("name") for x in v][:15] for k, v in d.items() if isinstance(v, list)})

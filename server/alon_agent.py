@@ -17,6 +17,7 @@ STATE = os.path.join(DIR, "alon_state.json")
 IL = ZoneInfo("Asia/Jerusalem")
 VOICE = os.environ.get("NEWS_VOICE", "fr-FR-RemyMultilingualNeural")
 RATE = os.environ.get("ALON_RATE", "+0%")  # מהירות רגילה (לא כמו המבזקים) - ביקש 19/11
+JOKE_RATE = os.environ.get("ALON_JOKE_RATE", "-12%")  # הגיגים קצת יותר לאט (ביקש 30/11)
 KEEP = 2  # כמה עלונים נשמרים בכל שלוחה
 
 # (שלוחה, שם להקראה, ביטוי שמזהה את תחילת המדור בטקסט) - הסדר נקבע ע"י אריה 18/11
@@ -218,12 +219,50 @@ def clean(t):
     return lines
 
 
+# (כתיב בעלון, שם מנוקד להקראה)
+PARASHOT = [(a, n) for n, alts in [
+    ("בְּרֵאשִׁית", ["בראשית"]), ("נֹחַ", ["נח"]), ("לֶךְ לְךָ", ["לך לך"]), ("וַיֵּרָא", ["וירא"]), ("חַיֵּי שָׂרָה", ["חיי שרה"]),
+    ("תּוֹלְדוֹת", ["תולדות", "תולדת"]), ("וַיֵּצֵא", ["ויצא"]), ("וַיִּשְׁלַח", ["וישלח"]), ("וַיֵּשֶׁב", ["וישב"]), ("מִקֵּץ", ["מקץ"]),
+    ("וַיִּגַּשׁ", ["ויגש"]), ("וַיְחִי", ["ויחי"]), ("שְׁמוֹת", ["שמות"]), ("וָאֵרָא", ["וארא"]), ("בֹּא", ["בא"]), ("בְּשַׁלַּח", ["בשלח"]),
+    ("יִתְרוֹ", ["יתרו"]), ("מִשְׁפָּטִים", ["משפטים"]), ("תְּרוּמָה", ["תרומה"]), ("תְּצַוֶּה", ["תצוה", "תצווה"]),
+    ("כִּי תִשָּׂא", ["כי תשא", "כי תישא"]), ("וַיַּקְהֵל", ["ויקהל"]), ("פְּקוּדֵי", ["פקודי"]), ("וַיִּקְרָא", ["ויקרא"]), ("צַו", ["צו"]),
+    ("שְׁמִינִי", ["שמיני"]), ("תַזְרִיעַ", ["תזריע"]), ("מְצֹרָע", ["מצורע", "מצרע"]), ("אַחֲרֵי מוֹת", ["אחרי מות", "אחרי"]),
+    ("קְדֹשִׁים", ["קדושים", "קדשים"]), ("אֱמֹר", ["אמור", "אמר"]), ("בְּהַר", ["בהר"]), ("בְּחֻקֹּתַי", ["בחוקותי", "בחקותי", "בחקתי"]),
+    ("בְּמִדְבַּר", ["במדבר"]), ("נָשֹׂא", ["נשא"]), ("בְּהַעֲלֹתְךָ", ["בהעלותך", "בהעלתך"]), ("שְׁלַח לְךָ", ["שלח לך", "שלח"]),
+    ("קֹרַח", ["קרח", "קורח"]), ("חֻקַּת", ["חקת", "חוקת"]), ("בָּלָק", ["בלק"]), ("פִּינְחָס", ["פנחס", "פינחס"]), ("מַטּוֹת", ["מטות"]),
+    ("מַסְעֵי", ["מסעי"]), ("דְּבָרִים", ["דברים"]), ("וָאֶתְחַנַּן", ["ואתחנן"]), ("עֵקֶב", ["עקב"]), ("רְאֵה", ["ראה"]),
+    ("שֹׁפְטִים", ["שופטים"]), ("כִּי תֵצֵא", ["כי תצא", "כי תיצא"]), ("כִּי תָבוֹא", ["כי תבוא", "כי תבא"]),
+    ("נִצָּבִים", ["נצבים", "ניצבים"]), ("וַיֵּלֶךְ", ["וילך"]), ("הַאֲזִינוּ", ["האזינו"]), ("וְזֹאת הַבְּרָכָה", ["וזאת הברכה"]),
+] for a in alts]
+
+
+def parasha_names(header):
+    """הפרשות שבכותרת העלון ("עלון וישב מקץ חנוכה תשפ"ז" -> [וישב, מקץ]), מנוקדות, לפי הסדר."""
+    t = " " + re.sub(r"[^א-ת]+", " ", header) + " "
+    hits, seen = [], set()
+    for a, n in sorted(PARASHOT, key=lambda x: -len(x[0])):
+        i = t.find(" " + a + " ")
+        if i >= 0 and n not in seen and not any(i <= j < i + len(a) + 1 or j <= i < j + l for j, l, _ in hits):
+            hits.append((i, len(a) + 1, n))
+            seen.add(n)
+    return [n for _, _, n in sorted(hits)]
+
+
 def parasha(t):
-    for rx in (r"פרשת ([א-ת]+(?: [א-ת]+)?) תש", r"עלון ([א-ת]+(?: [א-ת]+)?) תש"):
-        m = re.search(rx, t)
-        if m:
-            return m.group(1).strip()
-    return ""
+    """מחזיר (שם לכותרת/לוג, משפט להקראה: "פָּרָשַׁת מִקֵּץ" / "פָּרָשׁוֹת וַיֵּשֶׁב וּמִקֵּץ")."""
+    m = re.search(r"עלון ([^\n]{2,40}?) ?תש", t) or re.search(r"פרשת ([^\n]{2,30}?) ?תש", t)
+    head = m.group(1).strip() if m else t[:300]
+    names = parasha_names(head)
+    if not names:
+        return "", ""
+    if len(names) == 1:
+        return names[0], "פָּרָשַׁת " + names[0]
+    last = names[-1]
+    if last[0] in "בפמ" or (len(last) > 1 and "\u05b0" in last[1:3]):  # ו' החיבור: וּ לפני בומ"פ ולפני שווא
+        last = "וּ" + last[0] + re.sub("\u05bc", "", last[1:3], count=1) + last[3:]
+    else:
+        last = "וְ" + last
+    return " ".join(names), "פָּרָשׁוֹת " + ", ".join(names[:-1]) + " " + last
 
 
 def split_sections(t):
@@ -311,8 +350,9 @@ def chunks(t, size=2500):
     return out
 
 
-def render(text):
+def render(text, rate=None):
     """מקריא טקסט ארוך בחלקים ומחזיר נתיב mp3 מוקטן (מונו 16k), או זורק שגיאה."""
+    rate = rate or RATE
     edge_tts = need("edge_tts", "edge-tts")
     tmp = tempfile.gettempdir()
     raw = os.path.join(tmp, f"alon_{uuid.uuid4().hex}.mp3")
@@ -321,7 +361,7 @@ def render(text):
             p = os.path.join(tmp, f"alon_{uuid.uuid4().hex}.mp3")
             for attempt in range(6):  # השירות של מיקרוסופט לפעמים מגביל זמנית ("No audio was received")
                 try:
-                    asyncio.run(asyncio.wait_for(edge_tts.Communicate(part, VOICE, rate=RATE).save(p), 240))
+                    asyncio.run(asyncio.wait_for(edge_tts.Communicate(part, VOICE, rate=rate).save(p), 240))
                     if os.path.getsize(p) > 1000:
                         break
                 except Exception as e:  # noqa: BLE001
@@ -377,7 +417,8 @@ def process(iid, e, st):
     else:
         pdf = None
         text = get_text(e["body"])
-    name = parasha(text)
+    name, spoken = parasha(text)
+    st.setdefault("names", {})[iid] = spoken
     secs = split_sections(text)
     log(iid, "parasha", name or "?", "sections", "".join(sorted(secs)))
     done = st["done"].setdefault(iid, [])
@@ -387,7 +428,7 @@ def process(iid, e, st):
         if e.get("replace") and f"{iid}|{ext}" not in st.get("partial", {}):
             drop_issue(st, ext, e["replace"])
             save(st)
-        intro = f"עלון לשבת{', פרשת ' + name if name else ''}. {title}. "
+        intro = f"עלון לשבת{', ' + spoken if spoken else ''}. {title}. "
         try:
             items = [intro + body]
             if ext == JOKES and pdf:
@@ -396,17 +437,24 @@ def process(iid, e, st):
                     items = list(reversed(jokes))  # הראשון בעלון מקבל את המספר הגבוה = נשמע ראשון
             key = f"{iid}|{ext}"
             slots = st.setdefault("partial", {}).setdefault(key, [])  # התקדמות נשמרת אחרי כל קובץ
-            for it in items[len(slots):]:
+            for k in range(len(slots), len(items)):
+                it = items[k]
+                head = ""
+                if len(items) > 1 and k == len(items) - 1:  # ההגיג הראשון (נשמע ראשון) - פותח בשם הפרשה (ביקש 30/11)
+                    head = intro
+                    it = re.sub(r"^\s*עלון לשבת[^.]*\.\s*[^.]*\.\s*", "", it)
                 txt = speakable(it)
                 if ext in NIKUD:
                     txt = nikud(txt)
-                slots.append(upload(render(txt), f"/8/3/{ext}"))
+                slots.append(upload(render(head + txt, JOKE_RATE if ext == JOKES else RATE), f"/8/3/{ext}"))
                 save(st)
                 time.sleep(2)
             st["partial"].pop(key, None)
             st.setdefault("slots", {}).setdefault(ext, []).append([iid, slots])
             prune(st, ext)
             done.append(ext)
+            if ext == JOKES:
+                st.setdefault("intro_done", []).append(iid)
             save(st)
             log(iid, f"uploaded {title} -> /8/3/{ext} {slots[0]}..{slots[-1]} ({len(slots)})")
         except Exception as ex:  # noqa: BLE001
@@ -419,6 +467,48 @@ def process(iid, e, st):
     save(st)
     log(iid, "done")
     return True
+
+
+OLD_NAMES = {"2026-11-16": "פָּרָשַׁת וַיֵּצֵא", "2026-11-23": "פָּרָשַׁת וַיִּשְׁלַח"}  # עלונים שעלו לפני שנשמר שם הפרשה
+
+
+def add_intros(st):
+    """לעלונים שכבר בקו בלי פתיח: מוסיף "עלון לשבת, פרשת X. הגיגים." לתחילת ההגיג הראשון (המספר הגבוה) - חד פעמי."""
+    dn = st.setdefault("intro_done", [])
+    for iid, slots in st.get("slots", {}).get(JOKES, []):
+        if iid in dn or len(slots) < 2 or iid[:10] < "2026-11-23":  # ויצא כבר יורד מהקו
+            continue
+        spoken = st.get("names", {}).get(iid) or OLD_NAMES.get(iid[:10], "")
+        if not spoken:
+            dn.append(iid)
+            continue
+        top = max(slots, key=int)
+        tmp = tempfile.gettempdir()
+        old = os.path.join(tmp, f"alon_old_{uuid.uuid4().hex}.wav")
+        q = urllib.parse.urlencode({"token": KEY, "path": f"ivr2:/8/3/{JOKES}/{top}.wav"})
+        data = urllib.request.urlopen(API + "DownloadFile?" + q, timeout=180).read()
+        if len(data) < 5000 or data[:4] != b"RIFF":
+            raise RuntimeError(f"download {top}.wav failed ({len(data)} bytes)")
+        open(old, "wb").write(data)
+        intro = render(f"עלון לשבת, {spoken}. הגיגים.", JOKE_RATE)
+        out = old + ".mp3"
+        c = subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", intro, "-i", old, "-filter_complex",
+                            "[0:a]aresample=16000,aformat=channel_layouts=mono[a];[1:a]aresample=16000,aformat=channel_layouts=mono[b];"
+                            "[a]apad=pad_dur=0.4[a2];[a2][b]concat=n=2:v=0:a=1[o]", "-map", "[o]", "-ac", "1", "-ar", "16000", "-b:a", "24k", out],
+                           capture_output=True)
+        for f in (old, intro):
+            os.remove(f)
+        if c.returncode or not os.path.exists(out):
+            raise RuntimeError("ffmpeg concat failed: " + c.stderr.decode("utf-8", "replace")[:150])
+        r = subprocess.run(["curl", "-sS", "-m", "600", "-F", f"token={KEY}", "-F", f"path=ivr2:/8/3/{JOKES}/{top}.wav",
+                            "-F", "convertAudio=1", "-F", f"file=@{out};filename={top}.mp3", API + "UploadFile"],
+                           capture_output=True, text=True).stdout
+        os.remove(out)
+        if '"OK"' not in r:
+            raise RuntimeError("upload failed: " + r[:200])
+        dn.append(iid)
+        save(st)
+        log(iid, f"intro added to /8/3/{JOKES}/{top}.wav")
 
 
 def in_window(now):
@@ -435,6 +525,11 @@ def cycle(st):
         except Exception as ex:  # noqa: BLE001
             left = True
             log(iid, "error", str(ex)[:200])
+    try:
+        add_intros(st)
+    except Exception as ex:  # noqa: BLE001
+        left = True
+        log("intro error", str(ex)[:200])
     return left
 
 
