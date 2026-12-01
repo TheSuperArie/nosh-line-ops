@@ -250,9 +250,15 @@ def parasha_names(header):
 
 def parasha(t):
     """מחזיר (שם לכותרת/לוג, משפט להקראה: "פָּרָשַׁת מִקֵּץ" / "פָּרָשׁוֹת וַיֵּשֶׁב וּמִקֵּץ")."""
-    m = re.search(r"עלון ([^\n]{2,40}?) ?תש", t) or re.search(r"פרשת ([^\n]{2,30}?) ?תש", t)
-    head = m.group(1).strip() if m else t[:300]
-    names = parasha_names(head)
+    top = t[:2000]  # הכותרת בראש העמוד הראשון ("פרשת וישב מקץ חנוכה תשפ''ז")
+    names = []
+    for rx in (r"פרשת\s+([^\n]{2,40}?)\s*תש", r"עלון\s+([^\n]{2,40}?)\s*תש"):
+        for m in re.finditer(rx, top):
+            names = parasha_names(m.group(1))
+            if names:
+                break
+        if names:
+            break
     if not names:
         return "", ""
     if len(names) == 1:
