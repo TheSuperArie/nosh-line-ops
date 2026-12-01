@@ -8,7 +8,7 @@ jobs:
     steps:
       - run: |
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
-          curl -sS -m 30 -A "$UA" https://www.babli.co.il/category/mayriv/feed -o /tmp/f; ls -la /tmp/f
+          for f in https://www.babli.co.il/mayriv/feed https://www.babli.co.il/category/mayriv/feed; do curl -sSL -m 30 -A "$UA" $f -o /tmp/f -w "$f %{http_code} %{size_download} %{url_effective}\n"; head -c 300 /tmp/f; echo; [ $(stat -c%s /tmp/f) -gt 1000 ] && break; done
           python3 - <<'P'
           import re,html
           s=open('/tmp/f',encoding='utf-8').read()
