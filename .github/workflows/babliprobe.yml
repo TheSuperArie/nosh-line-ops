@@ -8,13 +8,16 @@ jobs:
     steps:
       - run: |
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
-          for u in https://www.babli.co.il/mayriv https://www.babli.co.il/rss https://www.babli.co.il/feed https://www.babli.co.il/rss/mayriv https://www.babli.co.il/sitemap.xml https://www.babli.co.il/robots.txt; do
-            echo "=== $u"; curl -sS -m 30 -A "$UA" -o /tmp/p -w "code=%{http_code} size=%{size_download} type=%{content_type}\n" "$u"; head -c 600 /tmp/p | tr '\n' ' '; echo
-            grep -oE 'https?://[^"'"'"' <>]*(m3u8|rss|feed|sitemap)[^"'"'"' <>]*' /tmp/p | sort -u | head -15
-            grep -oE '/mayriv/[a-z0-9-]+' /tmp/p | sort -u | head -15
-          done
-          M=https://stream.babli.co.il/c1505218-57e5-4ac6-b2fa-f74034d584eb/playlist.m3u8
-          curl -sS -m 30 -A "$UA" -e https://www.babli.co.il/ "$M" | head -20
-          sudo apt-get -qq install -y ffmpeg >/dev/null 2>&1
-          timeout 120 ffmpeg -loglevel error -user_agent "$UA" -headers "Referer: https://www.babli.co.il/" -i "$M" -t 60 -vn -ac 1 -ar 16000 -b:a 24k /tmp/t.mp3 && ls -la /tmp/t.mp3
-          ffprobe -v error -show_entries format=duration -of csv=p=0 -user_agent "$UA" -headers "Referer: https://www.babli.co.il/" "$M"
+          curl -sS -m 30 -A "$UA" https://www.babli.co.il/category/mayriv/feed -o /tmp/f; ls -la /tmp/f
+          python3 - <<'P'
+          import re,html
+          s=open('/tmp/f',encoding='utf-8').read()
+          its=re.findall(r"<item>(.*?)</item>",s,re.S); print(len(its))
+          for it in its[:12]:
+              g=lambda t:html.unescape(re.sub(r"<!\[CDATA\[|\]\]>","",(re.search(rf"<{t}[^>]*>(.*?)</{t}>",it,re.S) or [0,""])[1])).strip()
+              print(g("pubDate")[:25],"|",g("title")[:80],"|",g("link"),"|",re.findall(r"stream\.babli\.co\.il/[0-9a-f-]+",it)[:2], "|", sorted(set(re.findall(r"<([a-z:]+)[ >]",it))))
+          P
+          L=$(python3 -c "import re;s=open('/tmp/f').read();print(' '.join(re.findall(r'<link>(.*?)</link>',s)[1:5]))")
+          for u in $L; do curl -sS -m 30 -A "$UA" "$u" -o /tmp/a; echo "$u $(grep -oE 'stream\.babli\.co\.il/[0-9a-f-]+/playlist\.m3u8' /tmp/a | sort -u | tr '\n' ' ') $(grep -oE '"duration":"[^"]*"' /tmp/a | head -2|tr '\n' ' ')"; done
+          M=$(grep -oE 'https://stream\.babli\.co\.il/[0-9a-f-]+/' /tmp/a | head -1)240p/video.m3u8
+          curl -sS -m 20 -A "$UA" "$M" | grep -c EXTINF; curl -sS -m 20 -A "$UA" "$M" | grep EXTINF | awk -F'[:,]' '{s+=$2} END {print "seconds",s}'
