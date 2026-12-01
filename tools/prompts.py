@@ -24,9 +24,15 @@ def with_song(voice):
     print("CAT mix", f"{T:.1f}s")
     return open("/tmp/mix.mp3", "rb").read()
 
-def good_news(voice):
-    """הודעת "חדש" בווייב של בשורה טובה: צליל פעמונים עולה (דו-מי-סול-דו), ההודעה, ואז שקט קצר - לפני שיר הפתיח."""
+def good_news(voice, chime=True):
+    """הודעת "חדש" בווייב של בשורה טובה: צליל פעמונים עולה (דו-מי-סול-דו), ההודעה, ואז שקט קצר - לפני שיר הפתיח.
+    chime=False ("_new_chime": false ב-prompts.json) - בלי הצליל, רק ההודעה ושקט קצר."""
     open("/tmp/gn.mp3", "wb").write(voice)
+    if not chime:
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", "/tmp/gn.mp3", "-af",
+                        "aresample=48000,aformat=channel_layouts=mono,volume=1.3,apad=pad_dur=0.6",
+                        "-ac", "1", "-ar", "22050", "-b:a", "64k", "/tmp/gnx.mp3"], check=True)
+        return "/tmp/gnx.mp3"
     notes = [(523.25, 0.0), (659.25, 0.13), (783.99, 0.26), (1046.5, 0.39)]
     ins, fc = [], []
     for i, (f, start) in enumerate(notes):
@@ -71,7 +77,7 @@ for path, text in P.items():
         if pre:
             v = tts(pre, rate="+8%", pitch="+6Hz")  # טיפה יותר עליז
             if v:
-                data = concat(good_news(v), data)
+                data = concat(good_news(v, P.get("_new_chime", True)), data)
     n.ym("FileAction", action="delete", what=f"ivr2:{path}.tts")
     r = n.upload_audio(f"ivr2:{path}.wav", data)
     print("CAT", path, len(data), r.get("responseStatus"), r.get("message", ""))

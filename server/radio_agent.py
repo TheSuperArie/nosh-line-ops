@@ -30,7 +30,8 @@ SHOWS = [  # (שם, ימים, שעות, תיקייה, כמה לשמור)
     ("glz", (4,), (7, 15), "/2/2", 20),
     ("103b", (6, 0, 1, 2, 3), (16, 23), "/2/2", 20),  # שניים עד ארבע - רק מ-16:00 (הפריט מופיע בפיד לפני שהקובץ מוכן)
     ("seg", (6, 0, 1, 2, 3), (7, 23), "/2/2", 20),  # אראל סג"ל (ביקש 25/11)
-    ("kan", (6, 0, 1, 2, 3), (10, 20), "/2/2", 20),  # קלמן ליברמן א'-ד' (ביקש 26/11); ה' רק בשביל ההעלאה הראשונה
+    ("kan", (6, 0, 1, 2, 3), (10, 20), "/2/2", 20),
+    ("babli", (6, 0, 1, 2, 3, 5), (12, 24), "/2/2", 20),  # מעייריב עם איצלה כץ (בבלי) - ביקש 01/12; עולה בערב ~20:00-22:30  # קלמן ליברמן א'-ד' (ביקש 26/11); ה' רק בשביל ההעלאה הראשונה
 ]
 
 
@@ -92,7 +93,25 @@ def gly():
     return out
 
 
+def babli():
+    """מהדורות מעייריב מדף הקטגוריה של בבלי (מהחדש לישן). כל כתבה = מהדורה עם וידאו HLS משלה."""
+    pg = get("https://www.babli.co.il/mayriv")
+    links = list(dict.fromkeys(re.findall(r'href="/mayriv/([a-z0-9-]+)"', pg)))[:10]
+    return [(lk, lk, "babli:" + lk) for lk in links]
+
+
+def babli_stream(slug):
+    """(כותרת, קישור HLS בשמע הנמוך ביותר) מתוך דף הכתבה."""
+    a = get("https://www.babli.co.il/mayriv/" + slug)
+    t = html.unescape((re.search(r"<title>(.*?)</title>", a, re.S) or [0, slug])[1]).split("|")[0].strip()
+    m = re.search(r"https://stream\.babli\.co\.il/[0-9a-f-]+/", a)
+    if not m:
+        raise RuntimeError("no video in page")
+    return t, m.group(0) + "240p/video.m3u8"
+
+
 SRC = {
+    "babli": babli,
     "gly": gly,
     "103": lambda: rss("https://103fm.maariv.co.il/rss/mediarss.aspx?programId=262", True),
     "glz": lambda: rss(GLZ, False),
@@ -100,7 +119,7 @@ SRC = {
     "seg": lambda: rss(SEG, "omny"),
     "kan": lambda: rss(KAN_KL, False),
 }
-FIRST_UPLOAD = {"seg", "kan"}  # בהפעלה הראשונה מעלים מיד את החדשה ביותר (ולא רק מהבאה)
+FIRST_UPLOAD = {"seg", "kan", "babli"}  # בהפעלה הראשונה מעלים מיד את החדשה ביותר (ולא רק מהבאה)
 ONCE_A_DAY = {"kan"}  # הפיד כבד (5MB) - אחרי שעלה הפרק של היום לא בודקים שוב עד מחר
 SEED_ONLY_DAYS = {"kan": (3,)}  # ביום ה' רק עד שההעלאה הראשונה הצליחה (אין שידור ביום ה')
 
@@ -141,13 +160,21 @@ def ffmpeg():
 
 
 def upload(url, folder, keep, title):
-    r = subprocess.run(["curl", "-sSL", "-m", "1800", "-A", UA, "-o", TMP, url], capture_output=True)
-    if r.returncode or not os.path.exists(TMP) or os.path.getsize(TMP) < 500000:
-        raise RuntimeError("download failed: " + r.stderr.decode("utf-8", "replace")[:150])
     small = TMP + ".small.mp3"
-    c = subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", TMP, "-vn", "-ac", "1", "-ar", "16000",
-                        "-b:a", "24k", small], capture_output=True)
-    os.remove(TMP)
+    if url.startswith("babli:"):  # וידאו HLS - ffmpeg מוריד ומחלץ שמע ישירות
+        title, src = babli_stream(url[6:])
+        c = subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-user_agent", UA, "-headers",
+                            "Referer: https://www.babli.co.il/\r\n", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
+                            "-b:a", "24k", small], capture_output=True, timeout=1800)
+        if not c.returncode and os.path.exists(small) and os.path.getsize(small) < 300000:
+            c = subprocess.CompletedProcess(c.args, 1, b"", b"too short")
+    else:
+        r = subprocess.run(["curl", "-sSL", "-m", "1800", "-A", UA, "-o", TMP, url], capture_output=True)
+        if r.returncode or not os.path.exists(TMP) or os.path.getsize(TMP) < 500000:
+            raise RuntimeError("download failed: " + r.stderr.decode("utf-8", "replace")[:150])
+        c = subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", TMP, "-vn", "-ac", "1", "-ar", "16000",
+                            "-b:a", "24k", small], capture_output=True)
+        os.remove(TMP)
     if c.returncode or not os.path.exists(small):
         raise RuntimeError("ffmpeg failed: " + c.stderr.decode("utf-8", "replace")[:150])
     os.replace(small, TMP)
