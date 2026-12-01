@@ -7,17 +7,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
+          cat > /tmp/p.py <<'P'
+          import re,subprocess,html
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
-          for f in https://www.babli.co.il/mayriv/feed https://www.babli.co.il/category/mayriv/feed; do curl -sSL -m 30 -A "$UA" $f -o /tmp/f -w "$f %{http_code} %{size_download} %{url_effective}\n"; head -c 300 /tmp/f; echo; [ $(stat -c%s /tmp/f) -gt 1000 ] && break; done
-          python3 - <<'P'
-          import re,html
-          s=open('/tmp/f',encoding='utf-8').read()
-          its=re.findall(r"<item>(.*?)</item>",s,re.S); print(len(its))
-          for it in its[:12]:
-              g=lambda t:html.unescape(re.sub(r"<!\[CDATA\[|\]\]>","",(re.search(rf"<{t}[^>]*>(.*?)</{t}>",it,re.S) or [0,""])[1])).strip()
-              print(g("pubDate")[:25],"|",g("title")[:80],"|",g("link"),"|",re.findall(r"stream\.babli\.co\.il/[0-9a-f-]+",it)[:2], "|", sorted(set(re.findall(r"<([a-z:]+)[ >]",it))))
+          get=lambda u: subprocess.run(["curl","-sSL","-m","30","-A",UA,u],capture_output=True).stdout.decode("utf-8","replace")
+          pg=get("https://www.babli.co.il/mayriv")
+          links=list(dict.fromkeys(re.findall(r'href="(/mayriv/[a-z0-9-]+)"',pg)))
+          print(len(links), links[:12])
+          for l in links[:8]:
+              a=get("https://www.babli.co.il"+l)
+              t=html.unescape((re.search(r"<title>(.*?)</title>",a,re.S) or [0,""])[1])[:70]
+              d=(re.search(r'"datePublished":"([^"]+)"',a) or [0,""])[1]
+              st=sorted(set(re.findall(r'https://stream\.babli\.co\.il/[0-9a-f-]+/',a)))
+              dur=""
+              if st:
+                  m=get(st[0]+"240p/video.m3u8"); dur=round(sum(float(x) for x in re.findall(r"#EXTINF:([\d.]+)",m))/60,1)
+              print(d,"|",t,"|",[s[27:35] for s in st],"|",dur,"min")
           P
-          L=$(python3 -c "import re;s=open('/tmp/f').read();print(' '.join(re.findall(r'<link>(.*?)</link>',s)[1:5]))")
-          for u in $L; do curl -sS -m 30 -A "$UA" "$u" -o /tmp/a; echo "$u $(grep -oE 'stream\.babli\.co\.il/[0-9a-f-]+/playlist\.m3u8' /tmp/a | sort -u | tr '\n' ' ') $(grep -oE '"duration":"[^"]*"' /tmp/a | head -2|tr '\n' ' ')"; done
-          M=$(grep -oE 'https://stream\.babli\.co\.il/[0-9a-f-]+/' /tmp/a | head -1)240p/video.m3u8
-          curl -sS -m 20 -A "$UA" "$M" | grep -c EXTINF; curl -sS -m 20 -A "$UA" "$M" | grep EXTINF | awk -F'[:,]' '{s+=$2} END {print "seconds",s}'
+          python3 /tmp/p.py
