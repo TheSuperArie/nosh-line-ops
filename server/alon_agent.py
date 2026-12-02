@@ -35,7 +35,7 @@ SECTIONS = [
 ]
 SKIP = {"0"}  # שאלות גפ"ת - לא עולה (ביקש 19/11); נשאר ברשימה רק כדי לסמן איפה נגמרות החידות
 JOKES = "1"   # הגיגים - כל הגיג בהודעה נפרדת
-NIKUD = set(os.environ.get("ALON_NIKUD", "1").split(","))  # מדורים שמנוקדים אוטומטית לפני ההקראה (25/11: הגיגים)
+NIKUD = set(filter(None, os.environ.get("ALON_NIKUD", "").split(",")))  # 02/12: בלי ניקוד (ביקש - הניקוד האוטומטי שיבש)  # מדורים שמנוקדים אוטומטית לפני ההקראה (25/11: הגיגים)
 
 STATUS = []
 
@@ -193,16 +193,34 @@ def pdf_jokes(data, body):
     body = re.sub(r"^.{0,10}הגיגים המיועדים[^\n]{0,40}?תועלת מזה\.?\s*", "", body)
     starts, pos = [], 0
     for k in joke_keys(data):
-        rx = r"\s*".join(re.escape(c) for c in re.sub(r"\s", "", k))
+        rx = r"\W*".join(re.escape(c) for c in re.sub(r"\W", "", k))  # רק אותיות/ספרות (באג 02/12: "3?אברכים")
         m = re.compile(rx).search(body, pos)
         if m:
-            starts.append(m.start())
+            a = m.start()
+            while a > 0 and body[a - 1] in "'\"״׳":  # מירכאות לפני המילה המודגשת שייכות להגיג
+                a -= 1
+            starts.append(a)
             pos = m.end()
     if len(starts) < 2:
         return []
     starts[0] = 0  # מה שלפני ההגיג הראשון (אם יש) מצטרף אליו
     jokes = [body[a:b].strip() for a, b in zip(starts, starts[1:] + [len(body)])]
-    return [j for j in jokes if len(j) > 5]
+    out = []
+    for j in jokes:  # תשובה מודגשת במירכאות אחרי "ענה" בלי סוף משפט = המשך של אותו הגיג (באג 02/12)
+        if out and j[:1] in "'\"״׳" and out[-1][-1:] not in ".?!":
+            out[-1] += " " + j
+        else:
+            out.append(j)
+    return [j for j in out if len(j) > 5]
+
+
+def jokes_override(iid):
+    """הגיגים מוכנים עם פיסוק מתוקן (AgentCode/alon_jokes_<תאריך>.txt, הגיגים מופרדים בשורה ---), לפי הסדר בעלון."""
+    try:
+        t = get_text(f"alon_jokes_{iid[:10]}.txt")
+    except Exception:  # noqa: BLE001
+        return []
+    return [j.strip() for j in re.split(r"\n\s*-{3,}\s*\n", t) if j.strip()]
 
 
 # ---------- חלוקה למדורים והכנה להקראה ----------
@@ -297,7 +315,8 @@ ABBR = [  # ראשי תיבות נפוצים -> הקראה
     ("משא\"כ", "מה שאין כן"), ("כמו\"כ", "כמו כן"), ("וכ\"כ", "וכן כתב"), ("עכ\"ל", "עד כאן לשונו"),
     ("ב\"ה", "ברוך השם"), ("בע\"ה", "בעזרת השם"), ("אי\"ה", "אם ירצה השם"), ("רח\"ל", "רחמנא ליצלן"),
     ("גמ'", "גמרא"), ("רש\"י", "רשי"), ("פרש\"י", "פירש רשי"), ("תוס'", "תוספות"), ("שו\"ע", "שולחן ערוך"),
-    ("משנ\"ב", "משנה ברורה"), ("ז\"א", "זאת אומרת"), ("כנ\"ל", "כנזכר לעיל"), ("וכדו'", "וכדומה"),
+("א\"ל", "אמר לו"), ("כ\"כ", "כל כך"), ("בעה\"ב", "בעל הבית"), ("ארה\"ב", "ארצות הברית"), ("מו\"מ", "משא ומתן"),
+    ("הגרש\"ז", "רבי שלמה זלמן"), ("רש\"ז", "רבי שלמה זלמן"),     ("משנ\"ב", "משנה ברורה"), ("ז\"א", "זאת אומרת"), ("כנ\"ל", "כנזכר לעיל"), ("וכדו'", "וכדומה"),
     ("המג\"ש", "המגיד שיעור"), ("מג\"ש", "מגיד שיעור"), ("הנ\"ל", "הנזכר לעיל"), ("ת\"ח", "תלמיד חכם"), ("ת\"ת", "תלמוד תורה"), ("יו\"ט", "יום טוב"), ("ר\"ה", "ראש השנה"),
 ]
 
@@ -307,6 +326,7 @@ def speakable(t):
     for a, b in ABBR:
         t = re.sub(r"(?<![֐-׿])" + re.escape(a) + r"(?![֐-׿])", b, t)
     t = re.sub(r"\S+@\S+", "", t)  # כתובות מייל לא מוקראות
+    t = re.sub(r"\s*\*\s*", " כוכבית ", t)
     # פיסוק: בלי רווח לפני סימן ("נאות ." -> "נאות."), רווח אחרי סימן שצמוד למילה, "---" = הפסקה
     t = re.sub(r"\s*-{2,}\s*", ". ", t)
     t = re.sub(r"\s+([.,?!:;])", r"\1", t)
@@ -437,8 +457,8 @@ def process(iid, e, st):
         intro = f"עלון לשבת{', ' + spoken if spoken else ''}. {title}. "
         try:
             items = [intro + body]
-            if ext == JOKES and pdf:
-                jokes = pdf_jokes(pdf, body)
+            if ext == JOKES:
+                jokes = jokes_override(iid) or (pdf_jokes(pdf, body) if pdf else [])
                 if len(jokes) > 1:
                     items = list(reversed(jokes))  # הראשון בעלון מקבל את המספר הגבוה = נשמע ראשון
             key = f"{iid}|{ext}"
