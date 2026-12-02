@@ -155,7 +155,7 @@ if INTRO == "parasha":
     intro = parasha.name(title, ts if ts.isdigit() else None)
     print(f"::notice title={LABEL} intro::{title} -> {intro or '(not found)'}")
 if intro:  # קריין הקו (רמי) אומר את שם הפרשה, הפסקה קצרה, ואז הדרשה
-    subprocess.run(["edge-tts", "--voice", "fr-FR-RemyMultilingualNeural", "--rate=+0%", "--text", intro + ".",
+    subprocess.run(["edge-tts", "--voice", os.environ.get("NEWS_VOICE", "he-IL-AvriNeural"), "--rate=+0%", "--text", intro + ".",
                     "--write-media", "/tmp/intro.mp3"], check=True, timeout=120)
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/intro.mp3", "-f", "lavfi", "-t", "0.7", "-i", "anullsrc=r=16000:cl=mono",
                     "-i", "/tmp/raw", "-filter_complex",

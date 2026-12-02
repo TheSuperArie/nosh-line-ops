@@ -18,7 +18,7 @@ EXT = os.environ.get("NEWS_EXT", "/8/1/1")  # 25/11: אותנטי ניוז עב�
 KEEP = int(os.environ.get("NEWS_KEEP", "250" if EXT == "/1" else "30"))
 STATE = os.environ.get("NEWS_STATE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "news_auth811_state.json"))  # מצב חדש אחרי ההחלפה
 IL = ZoneInfo("Asia/Jerusalem")
-VOICE = os.environ.get("NEWS_VOICE", "fr-FR-RemyMultilingualNeural")  # נבחר 13/11 (קודם: he-IL-AvriNeural)
+VOICE = os.environ.get("NEWS_VOICE", "he-IL-AvriNeural")  # 02/12: Remy הוסר אצל מיקרוסופט וקורא רק מספרים בצרפתית -> חזרה לאברי
 RATE = os.environ.get("NEWS_RATE", "+12%")
 AUTHORS = [a.strip() for a in os.environ.get("NEWS_AUTHORS", "").split(",") if a.strip()]  # רק ערוצים אלה (שלוחות שונות)
 SAY_CH = os.environ.get("NEWS_SAY_CH", "1") != "0"
@@ -207,6 +207,10 @@ def render(text):
         if len(data) < 1000:
             log("tts: empty audio", len(data))
             return None
+        heb = len(re.findall(r"[א-ת]", text))
+        if heb >= 20 and len(data) / 6000 < heb / 30:  # הקול דילג על העברית (כמו Remy ב-02/12) - לא מעלים
+            log(f"tts: audio too short for the text ({len(data) / 6000:.1f}s, {heb} letters) - voice not reading Hebrew?")
+            return None
         return data
     except Exception as e:  # noqa
         log("tts error:", str(e)[:150])
@@ -326,7 +330,7 @@ def publish(st, new_items):
         if not k:
             st["files"], st["next"] = files, nxt + 1
             return False
-        files.append({"n": nxt, "k": k, "id": it["id"], "ts": it.get("ts") or time.time()})
+        files.append({"n": nxt, "k": k, "id": it["id"], "ts": it.get("ts") or time.time(), "v": VOICE})
         nxt += 1
     old = [f for f in files[:-KEEP]] + [f for f in files[-KEEP:] if time.time() - f["ts"] > MAX_AGE]
     for f in old:
@@ -367,21 +371,25 @@ def repair():
         st = load()
         by_id = {it["id"]: it for it in st.get("items") or []}
         fixed = 0
-        for f in st.get("files") or []:
-            if f.get("k") != "tts" or fixed >= 3:
+        for f in reversed(st.get("files") or []):  # מהחדש לישן - את החדשים שומעים ראשונים
+            if fixed >= 3:
+                break
+            if f.get("k") != "tts" and f.get("v") == VOICE:
                 continue
             it = by_id.get(f.get("id"))
-            data = render(it["say"]) if it and it.get("say", "").strip() else None
-            if not data:
+            if not it or not it.get("say", "").strip():
+                f["v"] = VOICE  # אין טקסט שמור - משאירים כמו שהוא
+                continue
+            k = put_item(f["n"], it)  # מקליט מחדש בקול הנוכחי (כולל קבצי תוכן)
+            if k != "wav":
+                if k:
+                    f["k"] = k
                 break  # ההקראה עדיין לא עובדת - ננסה בדקה הבאה
-            r = upload_audio(f"ivr2:{EXT}/{f['n']:03d}.wav", data)
-            if r.get("responseStatus") == "OK":
-                ym("FileAction", action="delete", what=f"ivr2:{EXT}/{f['n']:03d}.tts")
-                f["k"] = "wav"
-                fixed += 1
+            f["k"], f["v"] = "wav", VOICE
+            fixed += 1
         if fixed:
             save(st)
-            log(f"re-voiced {fixed} flash(es) that had fallen back to ימות TTS")
+            log(f"re-voiced {fixed} flash(es) (ימות TTS fallback / old voice)")
 
 def sweep():
     """מוחק מהשלוחה קבצי מבזקים "יתומים" שהסוכן לא עוקב אחריהם (שאריות מתקלות העלאה/מחיקה).

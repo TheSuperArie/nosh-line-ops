@@ -1,6 +1,7 @@
 """מבזקים לשלוחה 8/9 (נסתרת) מהצ'אט ב-sport5.co.il/NewsRoom - אותו מנגנון של סוכן המבזקים (הקראה, סינון כפולים, שבת).
 # v2 18/11: שמות קבועים + סינון כפילויות
 רק טקסט - תמונות וסרטונים לא עולים. קורא את הכול פעם בחצי שעה, ובין לבין רק את מה שחדש."""
+# 02/12: הפעלה מחדש - קול אברי (Remy הוסר)
 import html, os, re, subprocess, sys, time
 from datetime import datetime
 D = os.path.dirname(os.path.abspath(__file__))
