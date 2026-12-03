@@ -26,6 +26,10 @@ CLICK_URL = os.environ.get("MAKE_CLICK_URL") or _CFG.get("click", "")
 # נמענים נוספים (כל אחד מקבל מייל בחירה משלו וקובץ משלו). secret COLUMNS_ALSO = כתובות מופרדות בפסיק/שורה
 _ALSO = (os.environ.get("COLUMNS_ALSO", "") + "," + _CFG.get("also", "")).replace("\n", ",").replace(";", ",")
 RECIPIENTS = [GMAIL_USER] + [a.strip() for a in _ALSO.split(",") if "@" in a and a.strip().lower() != GMAIL_USER.lower()]
+# קבוצת "שלח לכל שאר הנמענים" (עותק נסתר). secret COLUMNS_GROUP = כתובות מופרדות בפסיק/שורה (או שורת group= ב-COLUMNS_CFG)
+_GRP = (os.environ.get("COLUMNS_GROUP", "") + "," + _CFG.get("group", "")).replace("\n", ",").replace(";", ",")
+GROUP = list(dict.fromkeys(a.strip() for a in _GRP.split(",") if "@" in a and a.strip().lower() != GMAIL_USER.lower()))
+BCC_CHUNK = 90  # ג'ימייל דרך SMTP: עד 100 נמענים להודעה (ועד ~500 ביום)
 _il_ok = None
 
 # ---------- הכותבים ----------
@@ -499,11 +503,14 @@ def sign(vid: str, kind: str) -> str:
 
 
 # ---------- מייל ----------
-def send_mail(subject: str, body_html: str, attachment: str | None = None, to: str | None = None) -> None:
+def send_mail(subject: str, body_html: str, attachment: str | None = None, to: str | None = None,
+              bcc: list | None = None) -> None:
     msg = EmailMessage()
     msg["From"] = f"טורי סוף השבוע <{GMAIL_USER}>"
     msg["To"] = to or GMAIL_USER
     msg["Subject"] = subject
+    if bcc:
+        msg["Bcc"] = ", ".join(bcc)  # send_message שולח גם לנמעני Bcc ומוחק את הכותרת לפני השליחה
     msg.set_content("המייל הזה מוצג כ-HTML.")
     msg.add_alternative(f'<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6">{body_html}</div>',
                         subtype="html")
@@ -513,7 +520,8 @@ def send_mail(subject: str, body_html: str, attachment: str | None = None, to: s
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
         s.login(GMAIL_USER, GMAIL_PASS)
         s.send_message(msg)
-    print("mail sent:", subject, "| to #", RECIPIENTS.index(to) if to in RECIPIENTS else 0, flush=True)
+    print("mail sent:", subject, "| to #", RECIPIENTS.index(to) if to in RECIPIENTS else 0,
+          f"| bcc {len(bcc)}" if bcc else "", flush=True)
 
 
 def selection_mail(week: str, wk: dict) -> None:
@@ -748,18 +756,28 @@ def do_build() -> None:
     parts = v.split("|")
     w, ids, fmt = parts[0], [i for i in (parts[1] if len(parts) > 1 else "").split(",") if i], (parts[2] if len(parts) > 2 else "A5")
     fmt = "A4" if fmt.upper() == "A4" else "A5"
+    share = len(parts) > 3 and parts[3] == "G"  # כפתור "שלח לכל שאר הנמענים" (רק במייל של אריה)
     trusted = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-    if not trusted and not hmac.compare_digest(sig, sign(w, "cols")):
+    if not trusted and not hmac.compare_digest(sig, sign(w, "share" if share else "cols")):
         sys.exit("bad signature")
     week, _, r = w.partition("~")
     r = int(r) if r.isdigit() else 0
-    if r >= len(RECIPIENTS):
+    if r >= len(RECIPIENTS) or (share and r):
         sys.exit(f"no recipient #{r}")
     to = RECIPIENTS[r]
     state = load_state()
     wk = state.get("weeks", {}).get(week)
     if not wk:
         sys.exit(f"no week {week}")
+    if share:
+        if not GROUP:
+            send_mail("📰 טורי סוף השבוע - אין קבוצה", "<p>לא הוגדרו נמענים לקבוצה (secret בשם COLUMNS_GROUP ב-nosh-line-ops).</p>")
+            return
+        key = f"{','.join(sorted(ids))}|{fmt}"
+        if key in wk.get("shared", []) and not os.environ.get("FORCE"):
+            send_mail("📰 טורי סוף השבוע - כבר נשלח לקבוצה",
+                      "<p>הקובץ הזה כבר נשלח לכל הקבוצה השבוע, אז לא שלחתי אותו שוב.</p>")
+            return
     fri = date.fromisoformat(week)
     since = datetime.combine(fri - timedelta(days=6), datetime.min.time(), IL_TZ)
     chosen = [it for it in wk["items"] if it["id"] in ids] or [it for it in wk["items"] if it.get("default")]
@@ -818,8 +836,22 @@ def do_build() -> None:
     if os.environ.get("ARG") == "nomail" or os.environ.get("NOMAIL"):
         print("::notice title=BUILD::" + final, flush=True)
         return
-    send_mail(f"📰 {name}", f"<h3 style='margin:0'>טורי סוף השבוע {esc(title)}</h3>{how}<ol>{lst}</ol>{skip}"
-                            "<p>שבת שלום!</p>", final, to=to)
+    head = f"<h3 style='margin:0'>טורי סוף השבוע {esc(title)}</h3>{how}<ol>{lst}</ol>"
+    if share:  # לכל הקבוצה בעותק נסתר (אריה ב"אל"), במנות של עד 90
+        for i in range(0, len(GROUP), BCC_CHUNK):
+            send_mail(f"📰 {name}", head + "<p>שבת שלום!</p>", final, to=GMAIL_USER, bcc=GROUP[i:i + BCC_CHUNK])
+        wk.setdefault("shared", []).append(f"{','.join(sorted(ids))}|{fmt}")
+        save_state(state)
+        return
+    share_btn = ""
+    if r == 0 and GROUP and CLICK_URL:
+        sv = f"{w}|{','.join(it['id'] for it in chosen)}|{fmt}|G"
+        link = f"{CLICK_URL}?k=cols&id={quote(sv)}&s={sign(w, 'share')}"
+        share_btn = (f'<p style="margin:18px 0 4px"><a href="{html.escape(link)}" style="display:inline-block;padding:12px 26px;'
+                     'border-radius:24px;background:#2e7d32;color:#fff;font-weight:bold;font-size:17px;text-decoration:none">'
+                     f'📤 שלח לכל שאר הנמענים ({len(GROUP)})</a></p>'
+                     '<p style="color:#8a7a62;font-size:13px;margin:0">אותו קובץ בדיוק יישלח לכל הקבוצה בעותק נסתר.</p>')
+    send_mail(f"📰 {name}", head + skip + share_btn + "<p>שבת שלום!</p>", final, to=to)
     wk.setdefault("built", []).append({"at": datetime.now(IL_TZ).isoformat()[:16], "fmt": fmt, "n": len(arts), "r": r})
     save_state(state)
 
@@ -886,7 +918,8 @@ def main() -> None:
     os.makedirs("out", exist_ok=True)
     if step == "check":  # רק בודק אילו ערכים חסרים ב-secrets (בלי להדפיס אותם)
         have = {"user": GMAIL_USER, "link": SECRET, "click": CLICK_URL, "GMAIL_APP_PASSWORD": GMAIL_PASS,
-                "TS_OAUTH_CLIENT_ID": os.environ.get("TS_ID", ""), "COLUMNS_ALSO": ",".join(RECIPIENTS[1:])}
+                "TS_OAUTH_CLIENT_ID": os.environ.get("TS_ID", ""), "COLUMNS_ALSO": ",".join(RECIPIENTS[1:]),
+                "COLUMNS_GROUP": ",".join(GROUP)}
         for n, v in have.items():
             print(f"::notice title=CHECK {n}::{'יש' if v else 'חסר'}", flush=True)
         return
