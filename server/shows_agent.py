@@ -128,6 +128,12 @@ YTLINE = {
     "madridista": {"pl": "PLo-Wc_h-FeEtMHoS0v47l0Z1h-S6f0D-i", "match": "", "folder": "/8/9/3", "keep": 4,
                    "done": "ivr2:/AgentCode/madridista_done.json", "label": "PODCAST893", "name": "פודקאסט 8/9/3",
                    "hours": (0, 1), "daily": True},
+    # (03/12) ערוץ כנסת 99 -> שלוחה 4: רק קטעים מהמליאה, מהוועדות ומישיבות סיעה (בתיאור "🏛️ מתוך הדיון..."), ונאומי בכורה.
+    # לא: שידורים חיים מלאים (שעות), ולא קטעי אולפן ("📺 מתוך #תוכנית"). כל קטע נשאר שבוע (cleanup_agent), לפני כל קטע הכותרת שלו.
+    "knesset": {"ch": "UCpjNXONNE-JUz7QACB1Cgcw", "match": "", "folder": "/4", "keep": 400,
+                "done": "ivr2:/AgentCode/knesset_done.json", "label": "KNESSET4", "name": "ערוץ כנסת 4",
+                "skip": r"^\s*שידור חי", "need": r"🏛|מתוך הדיון|מתוך ישיבת|נאום הבכורה", "not": r"📺|באולפן",
+                "intro": "title", "max_new": 15},
 }
 
 
@@ -143,6 +149,14 @@ def yt_channel(cfg):
         m = re.search(r"<title>(.*?)</title>", e)
         t = html.unescape(m.group(1)) if m else ""
         vid = re.search(r"<yt:videoId>([^<]+)", e)
+        d = re.search(r"<media:description>(.*?)</media:description>", e, re.S)
+        d = html.unescape(d.group(1)) if d else ""
+        if cfg.get("skip") and re.search(cfg["skip"], t):
+            continue
+        if cfg.get("need") and not re.search(cfg["need"], t + "\n" + d):
+            continue
+        if cfg.get("not") and re.search(cfg["not"], d):
+            continue
         if vid and all(w in t for w in cfg["match"].split("|") if w):
             out.append(vid.group(1))
     return out
@@ -237,7 +251,7 @@ def cycle(st):
                     status(st, f"הפטריוטים {vid} - שגיאה בהפעלה: {str(e)[:100]}")
                     st["seen"][name] = [i for i in st["seen"][name] if i != vid]  # ננסה שוב בסבב הבא
         elif new and job.startswith("YT:"):
-            for vid in new[:2]:  # נכנס לרשימת ההמתנה; ההפעלה (וניסיונות חוזרים) למטה
+            for vid in new[:YTLINE.get(job[3:], {}).get("max_new", 2)]:  # נכנס לרשימת ההמתנה; ההפעלה (וניסיונות חוזרים) למטה
                 st.setdefault("ytq", {})[vid] = {"k": job[3:], "t": 0, "n": 0}
         elif new:
             log("NEW", name, new[:3])
@@ -245,6 +259,7 @@ def cycle(st):
                 st["pending"].append(job)
             status(st, f"חדש ב-{name}: {new[0][:60]}")
     # 1ב. סדרות מיוטיוב: מפעילים, ואם עד הבדיקה הבאה (כל 3 שעות) הסרטון לא ברשימת "בוצע" - שוב (עד 8 פעמים)
+    due = {}  # (03/12) כמה סרטונים מאותה סדרה - בריצה אחת (VID "a,b,c"), כדי שלא יבטלו זה את זה בתור של GitHub
     for vid, q in list(st.get("ytq", {}).items()):
         cfg = YTLINE.get(q["k"])
         if not cfg or q["n"] >= 8:
@@ -262,15 +277,20 @@ def cycle(st):
                     continue
             except Exception:  # noqa: BLE001
                 pass
-        payload = {k: str(v) for k, v in cfg.items() if k in ("folder", "keep", "done", "label", "ch", "plf", "intro")}
-        payload["vid"] = vid
-        q["t"], q["n"] = time.time(), q["n"] + 1
+        due.setdefault(q["k"], []).append(vid)
+    for k, vids in due.items():
+        cfg, vids = YTLINE[k], vids[:15]
+        payload = {kk: str(v) for kk, v in cfg.items() if kk in ("folder", "keep", "done", "label", "ch", "plf", "intro")}
+        payload["vid"] = ",".join(vids)
+        for v in vids:
+            st["ytq"][v]["t"], st["ytq"][v]["n"] = time.time(), st["ytq"][v]["n"] + 1
         try:
             code = dispatch([], repo="TheSuperArie/nosh-line-ops", event="ytline", payload=payload)
-            status(st, f"{cfg['name']} {vid} - הופעל ב-nosh-line-ops (ניסיון {q['n']}, {code})")
+            status(st, f"{cfg['name']} {len(vids)} סרטונים ({vids[0]}...) - הופעל ב-nosh-line-ops ({code})")
         except Exception as e:  # noqa: BLE001
-            status(st, f"{cfg['name']} {vid} - שגיאה בהפעלה: {str(e)[:100]}")
-            q["t"] = time.time() - 3 * 3600 + 300
+            status(st, f"{cfg['name']} - שגיאה בהפעלה: {str(e)[:100]}")
+            for v in vids:
+                st["ytq"][v]["t"] = time.time() - 3 * 3600 + 300
     # 2. שעות קבועות (חלון של 20 דקות אחרי השעה)
     for days, hm, jobs in SCHEDULE:
         h, m = map(int, hm.split(":"))

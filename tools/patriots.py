@@ -134,7 +134,7 @@ GONE = ("Video unavailable", "Private video", "has been removed", "This video is
 if not ok and errs and all(any(g in e for g in GONE) for e in errs):
     # (29/11) הסרטון נמחק/הוסתר - מסמנים כבוצע כדי שהשרת לא ינסה שוב, ויוצאים בלי כישלון (בלי מייל)
     if not TEST:
-        ym("UploadTextFile", what=DONE, contents=json.dumps((done + [vid])[-60:]))
+        ym("UploadTextFile", what=DONE, contents=json.dumps((done + [vid])[-400:]))
     print(f"::notice title={LABEL} skip::{vid} לא זמין ביוטיוב (נמחק/הוסתר) - מדלגים ולא מנסים שוב")
     sys.exit(0)
 RETRY = int(os.environ.get("RETRY") or 0)
@@ -154,6 +154,15 @@ if INTRO == "parasha":
     title, _, ts = (open("/tmp/meta.txt", encoding="utf-8").read().strip().splitlines() or ["\t"])[0].partition("\t")
     intro = parasha.name(title, ts if ts.isdigit() else None)
     print(f"::notice title={LABEL} intro::{title} -> {intro or '(not found)'}")
+elif INTRO == "title":  # (03/12) ערוץ כנסת: הקריין אומר את כותרת הקטע לפניו
+    title = (open("/tmp/meta.txt", encoding="utf-8").read().strip().splitlines() or ["\t"])[0].partition("\t")[0]
+    t = re.sub(r"\|\s*הכנסת ה-?\d+", " ", title)
+    for a, b in (('ח"כ', "חבר הכנסת"), ("ח״כ", "חבר הכנסת"), ('יו"ר', "יושב ראש"), ('הצ"ח', "הצעת חוק"), ('יוע"מ', "היועץ המשפטי"),
+                 ('רה"מ', "ראש הממשלה"), ('יו"ש', "יהודה ושומרון"), ('ארה"ב', "ארצות הברית"), ('בג"צ', "בג״צ")):
+        t = t.replace(a, b)
+    t = re.sub(r"[^\w\s\-.,:?!'\"״׳()]", " ", t)
+    intro = re.sub(r"\s+", " ", t.replace('"', " ").replace("״", " ")).strip(" -|")
+    print(f"::notice title={LABEL} intro::{intro[:100]}")
 if intro:  # קריין הקו (רמי) אומר את שם הפרשה, הפסקה קצרה, ואז הדרשה
     subprocess.run(["edge-tts", "--voice", os.environ.get("NEWS_VOICE", "he-IL-AvriNeural"), "--rate=+0%", "--text", intro + ".",
                     "--write-media", "/tmp/intro.mp3"], check=True, timeout=120)
@@ -170,6 +179,11 @@ d = ym("GetIVR2Dir", path="ivr2:" + FOLDER)
 nums = sorted(int(m.group(1)) for f in d.get("files") or [] if (m := re.match(r"^(\d{3})\.wav$", f.get("name", ""))))
 for n in ([] if TEST else nums[:max(0, len(nums) - (KEEP - 1))]):
     ym("FileAction", action="delete", what=f"ivr2:{FOLDER}/{n:03d}.wav")
+if nums and nums[-1] >= 990 and not TEST:  # (03/12) לפני שנגמרים המספרים: ממספרים מחדש מ-100 (הסדר נשמר)
+    for i, n in enumerate(nums):
+        if n != 100 + i:
+            ym("FileAction", action="move", what=f"ivr2:{FOLDER}/{n:03d}.wav", target=f"ivr2:{FOLDER}/{100 + i:03d}.wav")
+    nums = list(range(100, 100 + len(nums)))
 slot = f"{(nums[-1] + 1) if nums else 100:03d}"
 out = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:{FOLDER}/{slot}.wav", "-F", "convertAudio=1",
                       "-F", "file=@/tmp/p.mp3;filename=p.mp3", API + "UploadFile"], capture_output=True, text=True).stdout
@@ -177,4 +191,4 @@ print(f"::notice title={LABEL} upload::{vid} -> {FOLDER}/{slot} {os.path.getsize
 if '"OK"' not in out:
     sys.exit(1)
 if not TEST:
-    ym("UploadTextFile", what=DONE, contents=json.dumps((done + [vid])[-60:]))
+    ym("UploadTextFile", what=DONE, contents=json.dumps((done + [vid])[-400:]))
