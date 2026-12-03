@@ -912,6 +912,27 @@ def probe(arg: str) -> None:
                 print(f"  A[{','.join(hit)}] {urljoin(url, href)[:200]} | {ctx[:120]}")
 
 
+def mail_file(arg: str) -> None:
+    if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        sys.exit("mailfile: manual only")
+    url, name, subj = (arg.split("|") + ["", ""])[:3]
+    import requests
+    try:
+        r = requests.get(url.strip(), headers=UA, timeout=120)
+        r.raise_for_status()
+    except Exception as e:  # noqa: BLE001  אתר שחוסם חו"ל - דרך השרת בישראל
+        print("direct failed:", e, "- trying IL", flush=True)
+        r = requests.get(url.strip(), headers=UA, timeout=180, proxies={"http": IL_PROXY, "https": IL_PROXY})
+        r.raise_for_status()
+    if not r.content.startswith(b"%PDF"):
+        sys.exit(f"not a PDF ({r.headers.get('content-type')})")
+    name = re.sub(r'[\\/:*?"<>|]', "", name.strip()) or os.path.basename(url.split("?")[0])
+    path = f"out/{name if name.lower().endswith('.pdf') else name + '.pdf'}"
+    with open(path, "wb") as f:
+        f.write(r.content)
+    send_mail(subj.strip() or os.path.basename(path), f'<p>הקובץ מצורף.</p><p style="color:#8a7a62;font-size:13px">{html.escape(url)}</p>', path)
+
+
 def main() -> None:
     step = os.environ.get("STEP", "scan")
     arg = os.environ.get("ARG", "")
@@ -933,6 +954,8 @@ def main() -> None:
         do_scan(arg)
     elif step == "build":
         do_build()
+    elif step == "mailfile":  # ידני בלבד: מוריד קובץ (PDF) מקישור ושולח אותו במייל לאריה. arg = url|שם קובץ|נושא
+        mail_file(arg)
     else:
         sys.exit(f"unknown step {step}")
 
