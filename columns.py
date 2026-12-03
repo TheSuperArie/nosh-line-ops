@@ -947,7 +947,11 @@ def shot(arg: str) -> None:
         b = pw.chromium.launch()
         for name, vp in (("desktop", {"width": 1440, "height": 900}), ("mobile", {"width": 430, "height": 900})):
             pg = b.new_page(viewport=vp, locale="he-IL", user_agent=UA["User-Agent"])
-            pg.goto(url, wait_until="networkidle", timeout=90000)
+            try:
+                pg.goto(url, wait_until="load", timeout=60000)
+            except Exception as e:  # noqa: BLE001  פרסומות שלא נגמרות לטעון - ממשיכים עם מה שיש
+                print("goto:", type(e).__name__, flush=True)
+            pg.wait_for_timeout(6000)
             pg.mouse.wheel(0, 20000)
             pg.wait_for_timeout(4000)
             pg.mouse.wheel(0, -20000)
