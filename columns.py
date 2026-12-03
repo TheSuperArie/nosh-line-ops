@@ -933,6 +933,45 @@ def mail_file(arg: str) -> None:
     send_mail(subj.strip() or os.path.basename(path), f'<p>הקובץ מצורף.</p><p style="color:#8a7a62;font-size:13px">{html.escape(url)}</p>', path)
 
 
+def shot(arg: str) -> None:
+    if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        sys.exit("shot: manual only")
+    import subprocess
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "playwright"], check=True)
+    subprocess.run([sys.executable, "-m", "playwright", "install", "--with-deps", "chromium"], check=True,
+                   stdout=subprocess.DEVNULL)
+    from playwright.sync_api import sync_playwright
+    url = arg.strip()
+    files = []
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        for name, vp in (("desktop", {"width": 1440, "height": 900}), ("mobile", {"width": 430, "height": 900})):
+            pg = b.new_page(viewport=vp, locale="he-IL", user_agent=UA["User-Agent"])
+            pg.goto(url, wait_until="networkidle", timeout=90000)
+            pg.mouse.wheel(0, 20000)
+            pg.wait_for_timeout(4000)
+            pg.mouse.wheel(0, -20000)
+            pg.wait_for_timeout(1500)
+            f = f"out/shot-{name}.png"
+            pg.screenshot(path=f, full_page=True)
+            txt = pg.inner_text("body")
+            print(name, "has צייץ:", "צייץ" in txt, flush=True)
+            files.append(f)
+        b.close()
+    msg = EmailMessage()
+    msg["From"] = f"טורי סוף השבוע <{GMAIL_USER}>"
+    msg["To"] = GMAIL_USER
+    msg["Subject"] = "📸 צילום דף: " + url
+    msg.set_content(url)
+    for f in files:
+        with open(f, "rb") as fh:
+            msg.add_attachment(fh.read(), maintype="image", subtype="png", filename=os.path.basename(f))
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s_:
+        s_.login(GMAIL_USER, GMAIL_PASS)
+        s_.send_message(msg)
+    print("shot mailed", flush=True)
+
+
 def main() -> None:
     step = os.environ.get("STEP", "scan")
     arg = os.environ.get("ARG", "")
@@ -954,6 +993,8 @@ def main() -> None:
         do_scan(arg)
     elif step == "build":
         do_build()
+    elif step == "shot":  # ידני בלבד: צילום מסך מלא של דף (דפדפן אמיתי, כולל JS) ושליחה במייל. arg = url
+        shot(arg)
     elif step == "mailfile":  # ידני בלבד: מוריד קובץ (PDF) מקישור ושולח אותו במייל לאריה. arg = url|שם קובץ|נושא
         mail_file(arg)
     else:
