@@ -1,0 +1,26 @@
+name: ytdesc
+# אבחון: RSS של ערוץ יוטיוב עם תיאור כל סרטון (media:description). client_payload.ch
+on:
+  repository_dispatch:
+    types: [ytdesc]
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env:
+          CH: ${{ github.event.client_payload.ch }}
+        run: |
+          python3 - <<'EOF'
+          import html, os, re, urllib.request
+          u = "https://www.youtube.com/feeds/videos.xml?channel_id=" + os.environ["CH"]
+          x = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=30).read().decode()
+          for e in re.findall(r"<entry>(.*?)</entry>", x, re.S):
+              v = re.search(r"<yt:videoId>(.*?)<", e).group(1)
+              t = html.unescape(re.search(r"<title>(.*?)</title>", e).group(1))
+              p = re.search(r"<published>(.*?)<", e).group(1)
+              d = re.search(r"<media:description>(.*?)</media:description>", e, re.S)
+              d = html.unescape(d.group(1)) if d else ""
+              print("ENT", p[:16], v, "|", t)
+              print("DSC", d.replace("\n", " / ")[:400])
+          EOF
