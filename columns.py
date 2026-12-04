@@ -200,6 +200,32 @@ def html_sequence(page: str, ref: str, cur: int = 0) -> list:
     return []
 
 
+def ab_paras(ab: str, page: str, min_cover: float = 0.6) -> list:
+    """פסקאות מתוך articleBody (JSON-LD): לפי שורות, או לפי <p> בדף, או חיתוך לפי משפטים."""
+    ab = html.unescape(re.sub(r"<[^>]+>", "\n", ab)).strip()
+    paras = []
+    if "\n" in ab:
+        paras = [p.strip() for p in re.split(r"\n+", ab) if p.strip()]
+    else:  # גוף בלי שבירת שורות: לוקחים את הפסקאות מה-HTML של הדף
+        flat = re.sub(r"\s+", " ", ab)
+        hp = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", p))).strip()
+              for p in re.findall(r"<p[^>]*>(.*?)</p>", page, re.S)]
+        hp = [p for p in hp if len(p) > 25 and p in flat]
+        if sum(len(p) for p in hp) > min_cover * len(flat):
+            paras = hp
+        else:
+            sents = re.split(r"(?<=[.!?״\"])\s+", flat)
+            paras, cur = [], ""
+            for x in sents:
+                cur = (cur + " " + x).strip()
+                if len(cur) > 450:
+                    paras.append(cur)
+                    cur = ""
+            if cur:
+                paras.append(cur)
+    return paras
+
+
 def body_paragraphs(page: str, ld: dict) -> list:
     paras = []
     try:
@@ -218,29 +244,41 @@ def body_paragraphs(page: str, ld: dict) -> list:
             except Exception:  # noqa: BLE001
                 ab = ""
     if ab and len(re.sub(r"<[^>]+>", "", ab)) > 1.03 * sum(len(p) for p in paras):  # גם פסקה אחת שחסרה
-        ab = html.unescape(re.sub(r"<[^>]+>", "\n", ab)).strip()
-        if "\n" in ab:
-            paras = [p.strip() for p in re.split(r"\n+", ab) if p.strip()]
-        else:  # גוף בלי שבירת שורות: לוקחים את הפסקאות מה-HTML של הדף
-            flat = re.sub(r"\s+", " ", ab)
-            hp = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", p))).strip()
-                  for p in re.findall(r"<p[^>]*>(.*?)</p>", page, re.S)]
-            hp = [p for p in hp if len(p) > 25 and p in flat]
-            if sum(len(p) for p in hp) > 0.6 * len(flat):
-                paras = hp
-            else:
-                sents = re.split(r"(?<=[.!?״\"])\s+", flat)
-                paras, cur = [], ""
-                for x in sents:
-                    cur = (cur + " " + x).strip()
-                    if len(cur) > 450:
-                        paras.append(cur)
-                        cur = ""
-                if cur:
-                    paras.append(cur)
+        paras = ab_paras(ab, page)
     seq = html_sequence(page, re.sub(r"<[^>]+>", " ", ab) if ab else " ".join(paras), sum(len(x) for x in paras))
     if seq:
         paras = seq
+    if ab and paras:  # בדיקת שלמות מול articleBody: משפטים שלא נכנסו (רשימה ממוספרת / פסקה מחוץ ל-<p>) נכנסים במקומם
+        abt = html.unescape(re.sub(r"<[^>]+>", "\n", ab))
+        abt = re.sub(r"https?://\S+", " ", abt).replace("\u200f", " ")
+        sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", abt) if len(_norm(x)) > 25]
+        pn = [_norm(x) for x in paras]
+        pos, groups = -1, {}
+        for x in sents:
+            key = _norm(x)[:35]
+            k = next((k for k in range(max(pos, 0), len(pn)) if key in pn[k]), None)
+            if k is None:
+                k = next((k for k in range(len(pn)) if key in pn[k]), None)
+            if k is None:
+                groups.setdefault(pos, []).append(x)
+            else:
+                pos = max(pos, k)
+        lost = sum(len(x) for g in groups.values() for x in g)
+        if lost > 0.01 * len(abt):
+            print(f"  (articleBody merge: {lost} missing chars inserted)", flush=True)
+            out = []
+            for k in range(-1, len(paras)):
+                if k >= 0:
+                    out.append(paras[k])
+                cur = ""
+                for x in groups.get(k, []):
+                    cur = (cur + " " + x).strip()
+                    if len(cur) > 600:
+                        out.append(cur)
+                        cur = ""
+                if cur:
+                    out.append(cur)
+            paras = out
     clean = []
     for p in paras:
         p = re.sub(r"\s+", " ", p).strip()
@@ -248,7 +286,8 @@ def body_paragraphs(page: str, ld: dict) -> list:
             if not JUNK.search(p) and not LABEL.match(p[2:]):
                 clean.append(p)
             continue
-        if len(p) < 2 or JUNK.search(p) or (len(p) < 80 and LABEL.match(p)):
+        if len(p) < 2 or JUNK.search(p) or (len(p) < 80 and LABEL.match(p)) or re.match(r"^(טורים|מאמרים|כתבות) נוספים של [^.!?]{2,30}$", p) \
+                or re.match(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$", p):
             continue
         # כפילות (פוסט מוטמע + אותו ציטוט בגוף, ציטוט מודגש שחוזר): משאירים רק את הראשון
         sents = re.split(r"(?<=[.!?])\s+", p)  # משפט שחוזר פעמיים ברצף בתוך פסקה
