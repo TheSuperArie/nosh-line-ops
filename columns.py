@@ -251,14 +251,18 @@ def body_paragraphs(page: str, ld: dict) -> list:
     if ab and paras:  # בדיקת שלמות מול articleBody: משפטים שלא נכנסו (רשימה ממוספרת / פסקה מחוץ ל-<p>) נכנסים במקומם
         abt = html.unescape(re.sub(r"<[^>]+>", "\n", ab))
         abt = re.sub(r"https?://\S+", " ", abt).replace("\u200f", " ")
-        sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", abt) if len(_norm(x)) > 25]
+        sents = [x.strip() for x in re.split(r"(?<=[.!?:])\s+|\n+", abt) if len(_norm(x)) > 25]
         pn = [_norm(x) for x in paras]
         pos, groups = -1, {}
         for x in sents:
-            key = _norm(x)[:35]
-            k = next((k for k in range(max(pos, 0), len(pn)) if key in pn[k]), None)
+            nx = _norm(x)
+            key, tail = nx[:35], nx[-35:]  # גם תחילת המשפט וגם סופו צריכים להופיע
+
+            def _has(k):
+                return key in pn[k] and tail in pn[k]
+            k = next((k for k in range(max(pos, 0), len(pn)) if _has(k)), None)
             if k is None:
-                k = next((k for k in range(len(pn)) if key in pn[k]), None)
+                k = next((k for k in range(len(pn)) if _has(k)), None)
             if k is None:
                 groups.setdefault(pos, []).append(x)
             else:
