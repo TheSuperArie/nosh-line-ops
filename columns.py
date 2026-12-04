@@ -975,6 +975,47 @@ def shot(arg: str) -> None:
         s_.send_message(msg)
     print("shot mailed", flush=True)
 
+def verify(arg: str) -> None:
+    """ידני: משווה מה שנכנס לקובץ מול הדף המקורי. arg = DATE[|i0,i1...]"""
+    wk_date, _, ids = arg.partition("|")
+    wk = load_state()["weeks"][wk_date]
+    ids = [i for i in ids.split(",") if i]
+    for it in wk["items"]:
+        if ids and it["id"] not in ids:
+            continue
+        il = any(s[0] in NEEDS_IL for w in WRITERS if w[0] == it["writer"] for s in w[2])
+        st, page = fetch(it["url"], il=il)
+        a = get_article(it["url"], il=il)
+        paras = a.get("paras", [])
+        out_n = _norm(" ".join(p.lstrip("§") for p in paras))
+        m = re.search(r"<article\b.*?</article>", page, re.S)
+        blk = m.group(0) if m else page
+        raw = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", x))).strip()
+               for x in re.findall(r"<p\b[^>]*>(.*?)</p>", blk, re.S)]
+        raw = [x for x in raw if len(x) > 50]
+        ab = re.sub(r"<[^>]+>", " ", ld_article(page).get("articleBody") or "")
+        ref_n = _norm(" ".join(raw) + " " + ab + " " + page)
+        miss = [x for x in raw if _norm(x)[:60] not in out_n]
+        extra = [p for p in paras if _norm(p.lstrip("§"))[:60] not in ref_n]
+        words = sum(len(p.split()) for p in paras)
+        rawords = sum(len(x.split()) for x in raw)
+        abw = len(ab.split())
+        print(f"\n##### {it['id']} {it['writer']} | {it['paper']} | st={st} | {it['url']}")
+        print(f"  TITLE: {a.get('title')} | AUTHOR: {a.get('author')} | DATE: {a.get('date')} | free={a.get('free')}")
+        print(f"  SUB: {a.get('sub','')[:200]}")
+        print(f"  WORDS out={words} raw<p>={rawords} articleBody={abw} paras={len(paras)} subheads={sum(1 for p in paras if p.startswith('§§'))}")
+        for p in paras[:2]:
+            print(f"  FIRST: {p[:150]}")
+        print(f"  LAST: {paras[-1][:200] if paras else ''}")
+        for x in miss[:15]:
+            print(f"  MISSING? [{len(x)}] {x[:220]}")
+        for x in extra[:10]:
+            print(f"  EXTRA? [{len(x)}] {x[:220]}")
+        short = [p for p in paras if len(p) < 70 and not p.startswith("§§")]
+        for x in short[:10]:
+            print(f"  SHORT: {x}")
+        sys.stdout.flush()
+
 
 def main() -> None:
     step = os.environ.get("STEP", "scan")
@@ -1000,6 +1041,8 @@ def main() -> None:
         r = int(r or 0)
         wk = load_state()["weeks"][wk_date]
         _selection_mail(f"{wk_date}~{r}" if r else wk_date, wk, RECIPIENTS[r])
+    elif step == "verify":
+        verify(arg)
     elif step == "build":
         do_build()
     elif step == "shot":  # ידני בלבד: צילום מסך מלא של דף (דפדפן אמיתי, כולל JS) ושליחה במייל. arg = url
