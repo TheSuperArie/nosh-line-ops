@@ -268,7 +268,7 @@ def body_paragraphs(page: str, ld: dict) -> list:
             else:
                 pos = max(pos, k)
         lost = sum(len(x) for g in groups.values() for x in g)
-        if lost > 0.01 * len(abt):
+        if lost > 0.08 * len(abt):  # רק חוסר גדול (רשימה ממוספרת שלמה); מתחת לזה - הבדלי ניסוח/פיצול ולא כדאי להכפיל
             print(f"  (articleBody merge: {lost} missing chars inserted)", flush=True)
             out = []
             for k in range(-1, len(paras)):
@@ -287,10 +287,10 @@ def body_paragraphs(page: str, ld: dict) -> list:
     for p in paras:
         p = re.sub(r"\s+", " ", p).strip()
         if p.startswith("§§"):  # כותרת ביניים
-            if not JUNK.search(p) and not LABEL.match(p[2:]):
+            if not (len(p) < 160 and JUNK.search(p)) and not LABEL.match(p[2:]):
                 clean.append(p)
             continue
-        if len(p) < 2 or JUNK.search(p) or (len(p) < 80 and LABEL.match(p)) or re.match(r"^(טורים|מאמרים|כתבות) נוספים של [^.!?]{2,30}$", p) \
+        if len(p) < 2 or (len(p) < 160 and JUNK.search(p)) or (len(p) < 80 and LABEL.match(p)) or re.match(r"^(טורים|מאמרים|כתבות) נוספים של [^.!?]{2,30}$", p) \
                 or re.match(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$", p):
             continue
         # כפילות (פוסט מוטמע + אותו ציטוט בגוף, ציטוט מודגש שחוזר): משאירים רק את הראשון
