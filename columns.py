@@ -977,7 +977,7 @@ def shot(arg: str) -> None:
 
 def verify(arg: str) -> None:
     """ידני: משווה מה שנכנס לקובץ מול הדף המקורי. arg = DATE[|i0,i1...]"""
-    wk_date, _, ids = arg.partition("|")
+    wk_date, _, ids = arg.replace("+", "").partition("|")
     wk = load_state()["weeks"][wk_date]
     ids = [i for i in ids.split(",") if i]
     for it in wk["items"]:
@@ -1009,6 +1009,12 @@ def verify(arg: str) -> None:
         print(f"  LAST: {paras[-1][:200] if paras else ''}")
         for x in miss[:15]:
             print(f"  MISSING? [{len(x)}] {x[:220]}")
+        if os.environ.get("VDIFF") or "+" in arg:
+            for k, p_ in enumerate(paras):
+                print(f"  P{k:02d} [{len(p_)}] {p_[:90]} ... {p_[-50:]}")
+            for snt in re.split(r"(?<=[.!?:])\s+|\n+", html.unescape(ab)):
+                if len(_norm(snt)) > 25 and _norm(snt)[:35] not in out_n:
+                    print(f"  ABONLY: {snt.strip()[:260]}")
         for x in extra[:10]:
             print(f"  EXTRA? [{len(x)}] {x[:220]}")
         short = [p for p in paras if len(p) < 70 and not p.startswith("§§")]
