@@ -995,6 +995,11 @@ def main() -> None:
         probe(arg)
     elif step in ("scan", "retry"):
         do_scan(arg)
+    elif step == "resend":  # ידני: שולח שוב מייל בחירה מהרשימה השמורה (בלי סריקה). arg = DATE|r  (r = מספר נמען)
+        wk_date, _, r = arg.partition("|")
+        r = int(r or 0)
+        wk = load_state()["weeks"][wk_date]
+        _selection_mail(f"{wk_date}~{r}" if r else wk_date, wk, RECIPIENTS[r])
     elif step == "build":
         do_build()
     elif step == "shot":  # ידני בלבד: צילום מסך מלא של דף (דפדפן אמיתי, כולל JS) ושליחה במייל. arg = url
