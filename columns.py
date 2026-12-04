@@ -921,6 +921,15 @@ def probe(arg: str) -> None:
                 if len(txt) > 3:
                     print(f"  H<{t}> {txt[:140]}")
             continue
+        if url.startswith("AB:"):  # אבחון מיזוג: כל משפט ב-articleBody ואיפה נמצא
+            st, page = fetch(url[3:], il=il)
+            ab = ld_article(page).get("articleBody") or ""
+            print(f"\n===== AB {url[3:]} len={len(ab)} nl={ab.count(chr(10))} lt={ab.count('<')}")
+            print("  RAW:", repr(ab[:600]))
+            abt = html.unescape(re.sub(r"<[^>]+>", "\n", ab))
+            for x in re.split(r"(?<=[.!?])\s+|\n+", abt)[:80]:
+                print(f"  S[{len(x)}] {x[:100]!r}")
+            continue
         if url.startswith("ART:"):
             a = get_article(url[4:], il=il)
             a.pop("page_has", None)
