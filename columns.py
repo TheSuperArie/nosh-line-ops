@@ -799,7 +799,8 @@ def do_build() -> None:
     parts = v.split("|")
     w, ids, fmt = parts[0], [i for i in (parts[1] if len(parts) > 1 else "").split(",") if i], (parts[2] if len(parts) > 2 else "A5")
     fmt = "A4" if fmt.upper() == "A4" else "A5"
-    share = len(parts) > 3 and parts[3] == "G"  # כפתור "שלח לכל שאר הנמענים" (רק במייל של אריה)
+    share = len(parts) > 3 and parts[3] == "G"
+    tag = next((x[2:] for x in parts[3:] if x.startswith("T:")), "")  # ידני: תוספת לנושא המייל (למשל "מתוקן")  # כפתור "שלח לכל שאר הנמענים" (רק במייל של אריה)
     trusted = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     if not trusted and not hmac.compare_digest(sig, sign(w, "share" if share else "cols")):
         sys.exit("bad signature")
@@ -894,7 +895,9 @@ def do_build() -> None:
                      'border-radius:24px;background:#2e7d32;color:#fff;font-weight:bold;font-size:17px;text-decoration:none">'
                      f'📤 שלח לכל שאר הנמענים ({len(GROUP)})</a></p>'
                      '<p style="color:#8a7a62;font-size:13px;margin:0">אותו קובץ בדיוק יישלח לכל הקבוצה בעותק נסתר.</p>')
-    send_mail(f"📰 {name}", head + skip + share_btn + "<p>שבת שלום!</p>", final, to=to)
+    if tag:
+        head = f"<p style='font-size:17px'><b>🔧 {esc(tag)}</b></p>" + head
+    send_mail(f"📰 {name}" + (f" - {tag}" if tag else ""), head + skip + share_btn + "<p>שבת שלום!</p>", final, to=to)
     wk.setdefault("built", []).append({"at": datetime.now(IL_TZ).isoformat()[:16], "fmt": fmt, "n": len(arts), "r": r})
     save_state(state)
 
