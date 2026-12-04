@@ -524,8 +524,8 @@ def send_mail(subject: str, body_html: str, attachment: str | None = None, to: s
           f"| bcc {len(bcc)}" if bcc else "", flush=True)
 
 
-def selection_mail(week: str, wk: dict) -> None:
-    for r, to in enumerate(RECIPIENTS):  # לכל נמען קישור משלו; המספר שלו חתום בתוך w (בלי שינוי ב-Make)
+def selection_mail(week: str, wk: dict, only_me: bool = False) -> None:
+    for r, to in enumerate(RECIPIENTS[:1] if only_me else RECIPIENTS):  # לכל נמען קישור משלו; המספר שלו חתום בתוך w (בלי שינוי ב-Make)
         try:
             _selection_mail(f"{week}~{r}" if r else week, wk, to)
         except Exception as e:  # noqa: BLE001  נמען נוסף שנכשל לא יעצור את השאר
@@ -616,8 +616,8 @@ def do_scan(arg: str) -> None:
     if dry:
         print("::notice title=DRY::" + json.dumps([[i["id"], i["writer"], i.get("title", "")[:40], i["status"]] for i in items], ensure_ascii=False)[:3800], flush=True)
     else:
-        selection_mail(week, wk)
-    wk["sent"] = not test
+        selection_mail(week, wk, only_me=arg.startswith("testme"))  # testme:DATE = מייל בחירה מחודש רק לאריה
+    wk["sent"] = bool(wk.get("sent")) or not test
     save_state(state)
 
 
