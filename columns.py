@@ -796,7 +796,8 @@ def impose_booklet(src: str, dst: str) -> int:
 # (מחיקת זבל/כפילות, הפרדת כותרת ביניים, פיצול/איחוד פסקה, השלמת קטע מהאתר) - ה-AI לא כותב ולא מנסח טקסט.
 # התוצאה נשמרת במצב (wk.ai) כך שבנייה חוזרת / שליחה לקבוצה יוצאות זהות. כפתור "בדוק ותקן" = בדיקה מחדש בלי זיכרון.
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash") if m))
+GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-lite-latest",
+                                                "gemini-3.5-flash-lite", "gemini-flash-latest") if m))
 _gem_last = 0.0
 _gem_start = None
 AI_BUDGET = int(os.environ.get("AI_BUDGET", "480"))  # שניות לכל בדיקות ה-AI בהרצה אחת - שהקובץ לא יתעכב
@@ -883,15 +884,22 @@ def gemini(prompt: str):
                                   timeout=(15, 150))
             except Exception as e:  # noqa: BLE001
                 print(f"::warning title=Gemini::{type(e).__name__}", flush=True)
-                continue
-            print(f"  gemini -> {r.status_code} in {time.time() - _gem_last:.0f}s {r.text[:200] if r.status_code != 200 else ''}", flush=True)
+                break  # איטי מדי - מודל הבא
+            emsg = ""
+            if r.status_code != 200:
+                try:
+                    emsg = r.json().get("error", {}).get("message", "")[:400]
+                except Exception:  # noqa: BLE001
+                    emsg = r.text[:300]
+            print(f"  gemini -> {r.status_code} in {time.time() - _gem_last:.0f}s {emsg}", flush=True)
             if r.status_code == 404:
                 print(f"::notice title=Gemini::model {model} not found - next", flush=True)
                 break
             if r.status_code in (429, 500, 502, 503):
                 if r.status_code == 429 and ("limit: 0" in r.text or "PerDay" in r.text):
                     break  # אין מכסה למודל הזה / נגמרה המכסה היומית - מודל הבא
-                time.sleep(15 * (t + 1))
+                m = re.search(r'"retryDelay":\s*"(\d+)', r.text)
+                time.sleep(min(int(m.group(1)) + 2, 65) if m else 15 * (t + 1))
                 continue
             if r.status_code != 200:
                 print(f"::warning title=Gemini {r.status_code}::{r.text[:300]}", flush=True)
@@ -909,25 +917,24 @@ def gemini(prompt: str):
 
 AI_PROMPT = """You are proofreading the automatic text extraction of a Hebrew newspaper opinion column, before it is printed in a booklet.
 EXTRACTED = the paragraphs exactly as they will be printed, numbered P0, P1, ... Lines marked [כותרת] are subheadings.
-REFERENCE = the article text from the newspaper website (may lack paragraph breaks, may include some site junk).
+SITE-ONLY = sentences that the automatic comparison found on the website but not in EXTRACTED (may be false alarms: photo captions, related-article teasers, the subtitle).
 
 Report ONLY extraction problems, as operations:
-- "insert": text of the column that appears in REFERENCE but is missing from EXTRACTED. "text" = copied EXACTLY from REFERENCE; "p" = insert after paragraph p (-1 = at the very beginning).
+- "insert": a SITE-ONLY sentence that really belongs to the column text and is missing. "text" = copied EXACTLY from SITE-ONLY; "p" = insert after paragraph p (-1 = at the very beginning).
 - "delete": paragraph p is not part of the column text: site labels/menus, "read more"/join/newsletter prompts, photo captions, author bio or email line, a pull-quote or paragraph that duplicates text appearing elsewhere.
 - "subhead": a subheading is glued into paragraph p. "text" = the subheading words exactly as they appear in p.
-- "split": paragraph p clearly contains two paragraphs (e.g. an obvious change of topic, or REFERENCE breaks there). "at" = the exact first 5-10 words of the new paragraph, as they appear in p.
+- "split": paragraph p clearly contains two paragraphs (an obvious change of topic, or a numbered item glued to the previous one). "at" = the exact first 5-10 words of the new paragraph, as they appear in p.
 - "join": paragraph p was wrongly broken in the middle of a sentence; join it with p+1.
 Never rewrite, correct spelling or change wording. Ignore differences in punctuation, quote marks, whitespace, and the headline/subtitle/byline (they are printed separately).
 If everything is fine return no fixes. Problems that cannot be expressed with these operations go to "notes" (short, in Hebrew).
 Answer JSON only: {"fixes":[{"op":"insert|delete|subhead|split|join","p":0,"text":"","at":"","why":"short Hebrew reason"}],"notes":[]}
 
-Automatic code comparison (may contain false alarms):
-HINTS
+Automatic code comparison: HINTS
 
 EXTRACTED:
 PARAS
 
-REFERENCE:
+SITE-ONLY:
 REF"""
 
 
@@ -1011,11 +1018,12 @@ def review(a: dict, wk: dict, fresh: bool = False) -> dict:
         chk = code_check(paras, ref, sub) if ref else {"cov": 1, "miss": [], "extra": []}
         fixes, notes = [], []
         if GEMINI_KEY and ref:
-            hints = (f"coverage {chk['cov']:.0%}; sentences possibly missing: "
-                     + " | ".join(x[:160] for x in chk["miss"][:12])
-                     + "; paragraphs not found in REFERENCE: " + ", ".join(f"P{k}" for k in chk["extra"][:20]))
+            hints = (f"{chk['cov']:.0%} of the website text is in EXTRACTED"
+                     + ("; paragraphs not found on the website (junk?): " + ", ".join(f"P{k}" for k in chk["extra"][:20])
+                        if chk["extra"] and reliable else ""))
             pl = "\n".join(f"P{k}: " + ("[כותרת] " + p[2:] if p.startswith("§§") else p) for k, p in enumerate(paras))
-            res = gemini(AI_PROMPT.replace("HINTS", hints).replace("PARAS", pl[:60000]).replace("REF", ref[:60000]))
+            only = "\n".join("- " + x[:400] for x in chk["miss"][:25]) if reliable else ""
+            res = gemini(AI_PROMPT.replace("HINTS", hints).replace("PARAS", pl[:45000]).replace("REF", only or "(none)"))
             if isinstance(res, dict):
                 rec["ai"] = True
                 fixes = [f for f in res.get("fixes") or [] if isinstance(f, dict)]
