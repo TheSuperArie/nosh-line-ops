@@ -796,11 +796,12 @@ def impose_booklet(src: str, dst: str) -> int:
 # (מחיקת זבל/כפילות, הפרדת כותרת ביניים, פיצול/איחוד פסקה, השלמת קטע מהאתר) - ה-AI לא כותב ולא מנסח טקסט.
 # התוצאה נשמרת במצב (wk.ai) כך שבנייה חוזרת / שליחה לקבוצה יוצאות זהות. כפתור "בדוק ותקן" = בדיקה מחדש בלי זיכרון.
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-lite-latest",
-                                                "gemini-3.5-flash-lite", "gemini-flash-latest") if m))
+# קודם flash (מדויק יותר בכותרות ביניים); אחרי AI_BUDGET שניות - רק lite (שנייה-שתיים לטור)
+GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest",
+                                                "gemini-flash-lite-latest", "gemini-3.5-flash-lite") if m))
 _gem_last = 0.0
 _gem_start = None
-AI_BUDGET = int(os.environ.get("AI_BUDGET", "480"))  # שניות לכל בדיקות ה-AI בהרצה אחת - שהקובץ לא יתעכב
+AI_BUDGET = int(os.environ.get("AI_BUDGET", "300"))  # שניות לכל בדיקות ה-AI בהרצה אחת - שהקובץ לא יתעכב
 
 
 def ref_of(page: str, out_words: int = 0) -> tuple[str, bool, bool]:
@@ -867,8 +868,10 @@ def gemini(prompt: str):
         return None
     _gem_start = _gem_start or time.time()
     for model in GEMINI_MODELS:
+        if time.time() - _gem_start > AI_BUDGET and "lite" not in model:
+            continue  # עבר הזמן - רק המודל המהיר
         for t in range(3):
-            if time.time() - _gem_start > AI_BUDGET:
+            if time.time() - _gem_start > 2 * AI_BUDGET:
                 print("::warning title=Gemini::time budget used up - rest without AI", flush=True)
                 return None
             wait = 6.5 - (time.time() - _gem_last)  # מסלול חינמי: עד ~10 בקשות בדקה
@@ -881,7 +884,7 @@ def gemini(prompt: str):
                                   headers={"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"},
                                   json={"contents": [{"parts": [{"text": prompt}]}],
                                         "generationConfig": {"responseMimeType": "application/json", "temperature": 0}},
-                                  timeout=(15, 150))
+                                  timeout=(15, 50 if "lite" in model else 90))
             except Exception as e:  # noqa: BLE001
                 print(f"::warning title=Gemini::{type(e).__name__}", flush=True)
                 break  # איטי מדי - מודל הבא
@@ -922,7 +925,7 @@ SITE-ONLY = sentences that the automatic comparison found on the website but not
 Report ONLY extraction problems, as operations:
 - "insert": a SITE-ONLY sentence that really belongs to the column text and is missing. "text" = copied EXACTLY from SITE-ONLY; "p" = insert after paragraph p (-1 = at the very beginning).
 - "delete": paragraph p is not part of the column text: site labels/menus, "read more"/join/newsletter prompts, photo captions, author bio or email line, a pull-quote or paragraph that duplicates text appearing elsewhere.
-- "subhead": a subheading is glued into paragraph p. "text" = the subheading words exactly as they appear in p.
+- "subhead": a subheading (short title line, not a sentence) is glued into paragraph p. "text" = the WHOLE subheading, all of its words, exactly as in p - it ends where the next real sentence begins. Prefer "subhead" over "split" whenever the glued text is a heading.
 - "split": paragraph p clearly contains two paragraphs (an obvious change of topic, or a numbered item glued to the previous one). "at" = the exact first 5-10 words of the new paragraph, as they appear in p.
 - "join": paragraph p was wrongly broken in the middle of a sentence; join it with p+1.
 Never rewrite, correct spelling or change wording. Ignore differences in punctuation, quote marks, whitespace, and the headline/subtitle/byline (they are printed separately).
