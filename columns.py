@@ -800,8 +800,10 @@ GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", ""
 _gem_last = 0.0
 
 
-def ref_of(page: str) -> tuple[str, bool]:
-    """טקסט הייחוס מהאתר: articleBody (JSON-LD), ואם אין - פסקאות <p> שבתוך <article>."""
+def ref_of(page: str, out_words: int = 0) -> tuple[str, bool, bool]:
+    """טקסט הייחוס מהאתר: articleBody (JSON-LD); אם אין - <p> שבתוך <article>, ואם זה קצר מהטור שחולץ
+    (בשבע: רוב הגוף לא ב-<p> של <article>) - trafilatura במצב מלא / כל ה-<p> בדף.
+    מחזיר (טקסט, יש articleBody, אמין = לא קצר מהטור שחולץ)."""
     ab = ld_article(page).get("articleBody") or ""
     if not ab:
         m = re.search(r'"articleBody"\s*:\s*"((?:[^"\\]|\\.)*)"', page)
@@ -811,18 +813,34 @@ def ref_of(page: str) -> tuple[str, bool]:
             except Exception:  # noqa: BLE001
                 ab = ""
     ab = html.unescape(re.sub(r"<[^>]+>", "\n", ab))
-    ab = re.sub(r"https?://\S+", " ", ab).replace("‏", " ").strip()
-    if len(ab) > 400:
-        return ab, True
+    ab = re.sub(r"https?://\S+", " ", ab).replace("\u200f", " ").strip()
+    need = 0.8 * out_words
+    if len(ab) > 400 and len(ab.split()) >= need:
+        return ab, True, True
+
+    def ps(blk):
+        raw = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", x))).strip()
+               for x in re.findall(r"<p\b[^>]*>(.*?)</p>", blk, re.S)]
+        return "\n".join(x for x in raw if len(x) > 50)
     m = re.search(r"<article\b.*?</article>", page, re.S)
-    blk = m.group(0) if m else page
-    raw = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", x))).strip()
-           for x in re.findall(r"<p\b[^>]*>(.*?)</p>", blk, re.S)]
-    return "\n".join(x for x in raw if len(x) > 50), False
+    cands = [ps(m.group(0) if m else page)]
+    try:
+        import trafilatura
+        cands.append(trafilatura.extract(page, include_comments=False, include_tables=False, favor_recall=True,
+                                         deduplicate=False) or "")
+    except Exception:  # noqa: BLE001
+        pass
+    cands.append(ps(page))
+    if len(ab) > 400:
+        cands.insert(0, ab)
+    for c in cands:
+        if len(c.split()) >= need and len(c) > 200:
+            return c, False, True
+    return max(cands, key=len), False, False
 
 
-def code_check(paras: list, ref: str) -> dict:
-    out_n = _norm(" ".join(p.lstrip("§") for p in paras))
+def code_check(paras: list, ref: str, sub: str = "") -> dict:
+    out_n = _norm(" ".join(p.lstrip("§") for p in paras) + " " + sub)  # התקציר מודפס בנפרד מתחת לכותרת
     sents = [x.strip() for x in re.split(r"(?<=[.!?:])\s+|\n+", ref) if len(_norm(x)) > 25]
     miss = [x for x in sents if _norm(x)[:35] not in out_n or _norm(x)[-35:] not in out_n]
     total = sum(len(_norm(x)) for x in sents) or 1
@@ -903,7 +921,7 @@ REFERENCE:
 REF"""
 
 
-def apply_fixes(paras: list, fixes: list, ref: str, has_ab: bool) -> tuple[list, list]:
+def apply_fixes(paras: list, fixes: list, ref: str, has_ab: bool, reliable: bool = True) -> tuple[list, list]:
     """מפעיל רק תיקונים שעוברים בדיקה מול הטקסט עצמו. מחזיר (פסקאות חדשות, תיאורי התיקונים שבוצעו)."""
     n = len(paras)
     groups = [[x] for x in paras]
@@ -934,7 +952,7 @@ def apply_fixes(paras: list, fixes: list, ref: str, has_ab: bool) -> tuple[list,
             p = g[0].lstrip("§")
             np_ = _norm(p)
             dup = any(np_ and np_ in _norm(q.lstrip("§")) for j, q in enumerate(paras) if j != k and len(_norm(q)) > len(np_) // 2)
-            if dup or np_[:50] not in rn or (not has_ab and len(p) < 80):  # רק מה שלא חלק מהטור באתר, או כפילות
+            if dup or (reliable and np_[:50] not in rn) or (len(p) < 80 and (not has_ab or np_[:50] not in rn)):  # רק זבל / כפילות
                 done.append(f"נמחק: \"{p[:60]}{'…' if len(p) > 60 else ''}\"" + (f" – {why}" if why else ""))
                 groups[k] = []
         elif op in ("subhead", "split") and k >= 0:
@@ -970,8 +988,9 @@ def review(a: dict, wk: dict, fresh: bool = False) -> dict:
     page = a.get("page_has") or ""
     if not page:
         _, page = fetch(a["url"], il=any(s[0] in NEEDS_IL for w in WRITERS if w[0] == a["writer"] for s in w[2]))
-    ref, has_ab = ref_of(page)
     paras = a["paras"]
+    ref, has_ab, reliable = ref_of(page, sum(len(p.split()) for p in paras))
+    sub = a.get("sub", "")
     h = hashlib.sha1("\n".join(paras).encode()).hexdigest()[:12]
     rec = {"writer": a["writer"], "done": [], "notes": [], "ai": False}
     cache = wk.setdefault("ai", {})
@@ -979,7 +998,7 @@ def review(a: dict, wk: dict, fresh: bool = False) -> dict:
     if c and c.get("h") == h and not fresh:
         fixes, notes, rec["ai"] = c.get("fixes", []), c.get("notes", []), c.get("ai", False)
     else:
-        chk = code_check(paras, ref) if ref else {"cov": 1, "miss": [], "extra": []}
+        chk = code_check(paras, ref, sub) if ref else {"cov": 1, "miss": [], "extra": []}
         fixes, notes = [], []
         if GEMINI_KEY and ref:
             hints = (f"coverage {chk['cov']:.0%}; sentences possibly missing: "
@@ -991,16 +1010,16 @@ def review(a: dict, wk: dict, fresh: bool = False) -> dict:
                 rec["ai"] = True
                 fixes = [f for f in res.get("fixes") or [] if isinstance(f, dict)]
                 notes = [str(x)[:200] for x in res.get("notes") or [] if str(x).strip()][:5]
-        if not rec["ai"] and chk["cov"] < 0.97:
+        if not rec["ai"] and reliable and chk["cov"] < 0.97:
             notes.append(f"לפי השוואה לאתר חסרים כ-{1 - chk['cov']:.0%} מהטקסט")
         cache[a["url"]] = {"h": h, "fixes": fixes, "notes": notes, "ai": rec["ai"]}
-    new, done = apply_fixes(paras, fixes, ref, has_ab) if fixes else (paras, [])
+    new, done = apply_fixes(paras, fixes, ref, has_ab, reliable) if fixes else (paras, [])
     a["paras"] = new
     rec["done"], rec["notes"] = done, notes
-    after = code_check(new, ref) if ref else {"cov": 1}
-    rec["cov"] = round(after["cov"], 3)
+    after = code_check(new, ref, sub) if ref and reliable else {"cov": None}
+    rec["cov"] = round(after["cov"], 3) if after["cov"] is not None else None
     a["h"] = hashlib.sha1("\n".join(new).encode()).hexdigest()[:12]
-    print(f"::notice title=CHECK {a['writer']}::cov={after['cov']:.0%} ai={rec['ai']} fixed={len(done)} notes={len(notes)}"
+    print(f"::notice title=CHECK {a['writer']}::cov={rec['cov']} ref={'ab' if has_ab else 'html'}{'' if reliable else '(partial)'} ai={rec['ai']} fixed={len(done)} notes={len(notes)}"
           + "".join(f" | {d}" for d in done)[:600], flush=True)
     return rec
 
@@ -1012,7 +1031,8 @@ def report_html(recs: list) -> str:
     for r in recs:
         if r["done"] or r["notes"]:
             items = "".join(f"<li>🔧 {esc(d)}</li>" for d in r["done"]) + "".join(f"<li>⚠️ {esc(x)}</li>" for x in r["notes"])
-            rows.append(f"<li><b>{esc(r['writer'])}</b> ({r['cov']:.0%} מהטקסט שבאתר)<ul style='margin:2px 0'>{items}</ul></li>")
+            cov = f" ({r['cov']:.0%} מהטקסט שבאתר)" if r.get("cov") is not None else ""
+            rows.append(f"<li><b>{esc(r['writer'])}</b>{cov}<ul style='margin:2px 0'>{items}</ul></li>")
     how = "השוואה לאתר + בדיקת AI" if ai else "השוואה לאתר"
     return (f"<div style='background:#f6f1e7;border-radius:10px;padding:8px 14px;margin:12px 0;font-size:14px'>"
             f"<b>🔍 בדיקה ({how}):</b> {len(ok)} מתוך {len(recs)} טורים תקינים בלי שינוי."
