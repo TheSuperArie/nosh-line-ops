@@ -9,6 +9,7 @@
 import os, re, sys, json, html, time, hmac, hashlib, base64, smtplib, difflib
 from datetime import datetime, timedelta, date
 from email.message import EmailMessage
+from email.utils import make_msgid
 from urllib.parse import urljoin, quote
 from zoneinfo import ZoneInfo
 import requests
@@ -548,9 +549,60 @@ def sign(vid: str, kind: str) -> str:
 
 
 # ---------- מייל ----------
+COLUMNS_LABEL = os.environ.get("COLUMNS_LABEL", "סוכנים/טורים לשבת")
+
+
+def _mutf7(s: str) -> str:
+    """שם תווית בקידוד של IMAP (modified UTF-7) - לשמות בעברית."""
+    out, buf = [], ""
+
+    def flush():
+        nonlocal buf
+        if buf:
+            out.append("&" + base64.b64encode(buf.encode("utf-16-be")).decode().rstrip("=").replace("/", ",") + "-")
+            buf = ""
+    for ch in s:
+        if 0x20 <= ord(ch) <= 0x7E:
+            flush()
+            out.append("&-" if ch == "&" else ch)
+        else:
+            buf += ch
+    flush()
+    return "".join(out)
+
+
+def file_mail(msgid: str, keep_inbox: bool = False) -> None:
+    """מסנני Gmail לא חלים על מייל ששלחת לעצמך - לכן הסוכן עצמו מתייג (סוכנים/טורים לשבת) ומוציא מהדואר הנכנס, דרך IMAP."""
+    import imaplib
+    try:
+        M = imaplib.IMAP4_SSL("imap.gmail.com")
+        M.login(GMAIL_USER, GMAIL_PASS)
+        M.select("INBOX")
+        uids = []
+        for _ in range(12):
+            typ, data = M.uid("SEARCH", "X-GM-RAW", '"rfc822msgid:' + msgid.strip("<>") + '"')
+            uids = data[0].split() if typ == "OK" and data and data[0] else []
+            if uids:
+                break
+            time.sleep(3)
+        if not uids:
+            print("::warning title=label::message not found in INBOX", flush=True)
+            M.logout()
+            return
+        for u in uids:
+            M.uid("STORE", u, "+X-GM-LABELS", '("' + _mutf7(COLUMNS_LABEL) + '")')
+            if not keep_inbox:
+                M.uid("STORE", u, "-X-GM-LABELS", "(\\Inbox)")
+        M.logout()
+        print(f"filed: {COLUMNS_LABEL}" + (" (+inbox)" if keep_inbox else ""), flush=True)
+    except Exception as e:  # noqa: BLE001  התיוג לא עוצר כלום
+        print(f"::warning title=label::{type(e).__name__}: {e}", flush=True)
+
+
 def send_mail(subject: str, body_html: str, attachment: str | None = None, to: str | None = None,
-              bcc: list | None = None) -> None:
+              bcc: list | None = None, keep_inbox: bool = False, label: bool = True) -> None:
     msg = EmailMessage()
+    msg["Message-ID"] = make_msgid(domain="gmail.com")
     msg["From"] = f"טורי סוף השבוע <{GMAIL_USER}>"
     msg["To"] = to or GMAIL_USER
     msg["Subject"] = subject
@@ -567,6 +619,8 @@ def send_mail(subject: str, body_html: str, attachment: str | None = None, to: s
         s.send_message(msg)
     print("mail sent:", subject, "| to #", RECIPIENTS.index(to) if to in RECIPIENTS else 0,
           f"| bcc {len(bcc)}" if bcc else "", flush=True)
+    if label and COLUMNS_LABEL and (to or GMAIL_USER).lower() == GMAIL_USER.lower():
+        file_mail(msg["Message-ID"], keep_inbox)
 
 
 def selection_mail(week: str, wk: dict, only_me: bool = False) -> None:
@@ -609,7 +663,7 @@ def _selection_mail(w: str, wk: dict, to: str) -> None:
             + (f'<p style="color:#8a7a62;font-size:13px">לא עלו השבוע (או בתשלום): {html.escape(", ".join(wk.get("missing", [])))}</p>'
                if wk.get("missing") else "")
             + '<p style="color:#8a7a62;font-size:13px">(בתוך מייל אי אפשר לסמן תיבות - לכן הבחירה נפתחת בדף קטן.)</p>')
-    send_mail(f"📰 טורי סוף השבוע {wk.get('title', '')} - לבחירה", body, to=to)
+    send_mail(f"📰 טורי סוף השבוע {wk.get('title', '')} - לבחירה", body, to=to, keep_inbox=True)  # צריך פעולה - נשאר גם בדואר הנכנס
 
 
 # ---------- סריקה ----------
@@ -1326,7 +1380,7 @@ def mail_file(arg: str) -> None:
     path = f"out/{name if name.lower().endswith('.pdf') else name + '.pdf'}"
     with open(path, "wb") as f:
         f.write(r.content)
-    send_mail(subj.strip() or os.path.basename(path), f'<p>הקובץ מצורף.</p><p style="color:#8a7a62;font-size:13px">{html.escape(url)}</p>', path)
+    send_mail(subj.strip() or os.path.basename(path), f'<p>הקובץ מצורף.</p><p style="color:#8a7a62;font-size:13px">{html.escape(url)}</p>', path, label=False)
 
 
 def shot(arg: str) -> None:
@@ -1451,6 +1505,8 @@ def main() -> None:
         shot(arg)
     elif step == "mailfile":  # ידני בלבד: מוריד קובץ (PDF) מקישור ושולח אותו במייל לאריה. arg = url|שם קובץ|נושא
         mail_file(arg)
+    elif step == "labeltest":  # ידני: מייל קצר לעצמי ובדיקה שהוא נכנס לתווית ויוצא מהדואר הנכנס
+        send_mail("📰 טורי סוף השבוע - בדיקת תיוג (אפשר למחוק)", "<p>אם המייל הזה בתווית <b>סוכנים/טורים לשבת</b> ולא בדואר הנכנס - התיוג עובד.</p>")
     else:
         sys.exit(f"unknown step {step}")
 
