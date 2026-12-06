@@ -589,10 +589,17 @@ def file_mail(msgid: str, keep_inbox: bool = False) -> None:
             print("::warning title=label::message not found in INBOX", flush=True)
             M.logout()
             return
+        lab = '"' + _mutf7(COLUMNS_LABEL) + '"'
         for u in uids:
-            M.uid("STORE", u, "+X-GM-LABELS", '("' + _mutf7(COLUMNS_LABEL) + '")')
-            if not keep_inbox:
-                M.uid("STORE", u, "-X-GM-LABELS", "(\\Inbox)")
+            if keep_inbox:
+                print("  label:", M.uid("STORE", u, "+X-GM-LABELS", f"({lab})"), flush=True)
+            else:  # MOVE מהדואר הנכנס לתווית = מוסיף תווית ומוריד מהדואר הנכנס
+                r = M.uid("MOVE", u, lab)
+                print("  move:", r, flush=True)
+                if r[0] != "OK":
+                    M.uid("STORE", u, "+X-GM-LABELS", f"({lab})")
+                    M.uid("STORE", u, "+FLAGS", "(\\Deleted)")
+                    M.expunge()
         M.logout()
         print(f"filed: {COLUMNS_LABEL}" + (" (+inbox)" if keep_inbox else ""), flush=True)
     except Exception as e:  # noqa: BLE001  התיוג לא עוצר כלום
