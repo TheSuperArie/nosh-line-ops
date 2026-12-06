@@ -798,6 +798,8 @@ def impose_booklet(src: str, dst: str) -> int:
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash") if m))
 _gem_last = 0.0
+_gem_start = None
+AI_BUDGET = int(os.environ.get("AI_BUDGET", "480"))  # שניות לכל בדיקות ה-AI בהרצה אחת - שהקובץ לא יתעכב
 
 
 def ref_of(page: str, out_words: int = 0) -> tuple[str, bool, bool]:
@@ -859,29 +861,37 @@ def _loose(hay: str, needle: str):
 
 
 def gemini(prompt: str):
-    global _gem_last
+    global _gem_last, _gem_start
     if not GEMINI_KEY:
         return None
+    _gem_start = _gem_start or time.time()
     for model in GEMINI_MODELS:
         for t in range(3):
+            if time.time() - _gem_start > AI_BUDGET:
+                print("::warning title=Gemini::time budget used up - rest without AI", flush=True)
+                return None
             wait = 6.5 - (time.time() - _gem_last)  # מסלול חינמי: עד ~10 בקשות בדקה
             if wait > 0:
                 time.sleep(wait)
             _gem_last = time.time()
+            print(f"  gemini {model} try {t} ({len(prompt)} chars)...", flush=True)
             try:
                 r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                                   headers={"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"},
                                   json={"contents": [{"parts": [{"text": prompt}]}],
                                         "generationConfig": {"responseMimeType": "application/json", "temperature": 0}},
-                                  timeout=180)
+                                  timeout=(15, 150))
             except Exception as e:  # noqa: BLE001
                 print(f"::warning title=Gemini::{type(e).__name__}", flush=True)
                 continue
+            print(f"  gemini -> {r.status_code} in {time.time() - _gem_last:.0f}s {r.text[:200] if r.status_code != 200 else ''}", flush=True)
             if r.status_code == 404:
                 print(f"::notice title=Gemini::model {model} not found - next", flush=True)
                 break
             if r.status_code in (429, 500, 502, 503):
-                time.sleep(20 * (t + 1))
+                if r.status_code == 429 and ("limit: 0" in r.text or "PerDay" in r.text):
+                    break  # אין מכסה למודל הזה / נגמרה המכסה היומית - מודל הבא
+                time.sleep(15 * (t + 1))
                 continue
             if r.status_code != 200:
                 print(f"::warning title=Gemini {r.status_code}::{r.text[:300]}", flush=True)
