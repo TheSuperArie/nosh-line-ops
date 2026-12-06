@@ -985,7 +985,7 @@ def apply_fixes(paras: list, fixes: list, ref: str, has_ab: bool, reliable: bool
                     continue
                 before, mid, after = x[:sp[0]].strip(), x[sp[0]:sp[1]].strip(), x[sp[1]:].strip()
                 if op == "subhead":
-                    if len(mid) > 120 or len(mid.split()) > 14 or len(after) < 30 or (before and not re.search(r"[.!?:״\"'”]$", before)):
+                    if len(mid) > 120 or len(mid.split()) > 8 or len(after) < 30 or (before and not re.search(r"[.!?:״\"'”]$", before)):
                         break
                     g[j:j + 1] = ([before] if before else []) + ["§§" + mid.rstrip(".:")] + [after.lstrip(" .:–-")]
                     done.append(f"כותרת ביניים הופרדה: \"{mid[:50]}\"")
