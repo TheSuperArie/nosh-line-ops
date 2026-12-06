@@ -796,9 +796,9 @@ def impose_booklet(src: str, dst: str) -> int:
 # (מחיקת זבל/כפילות, הפרדת כותרת ביניים, פיצול/איחוד פסקה, השלמת קטע מהאתר) - ה-AI לא כותב ולא מנסח טקסט.
 # התוצאה נשמרת במצב (wk.ai) כך שבנייה חוזרת / שליחה לקבוצה יוצאות זהות. כפתור "בדוק ותקן" = בדיקה מחדש בלי זיכרון.
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-# קודם flash (מדויק יותר בכותרות ביניים); אחרי AI_BUDGET שניות - רק lite (שנייה-שתיים לטור)
-GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest",
-                                                "gemini-flash-lite-latest", "gemini-3.5-flash-lite") if m))
+# flash-lite: שנייה-שתיים לטור ומכסה חינמית גדולה. flash רק כגיבוי (במסלול החינמי רק 20 בקשות ביום)
+GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-lite-latest",
+                                                "gemini-3.5-flash-lite", "gemini-flash-latest") if m))
 _gem_last = 0.0
 _gem_start = None
 AI_BUDGET = int(os.environ.get("AI_BUDGET", "300"))  # שניות לכל בדיקות ה-AI בהרצה אחת - שהקובץ לא יתעכב
@@ -858,7 +858,7 @@ def _loose(hay: str, needle: str):
     toks = re.findall(r"\w+", needle or "")
     if not toks:
         return None
-    m = re.search(r"\W*".join(map(re.escape, toks)), hay)
+    m = re.search(r"(?<!\w)" + r"\W*".join(map(re.escape, toks)) + r"(?!\w)", hay)  # מילים שלמות בלבד
     return (m.start(), m.end()) if m else None
 
 
@@ -985,7 +985,7 @@ def apply_fixes(paras: list, fixes: list, ref: str, has_ab: bool, reliable: bool
                     continue
                 before, mid, after = x[:sp[0]].strip(), x[sp[0]:sp[1]].strip(), x[sp[1]:].strip()
                 if op == "subhead":
-                    if len(mid) > 120 or len(after) < 30 or (before and not re.search(r"[.!?:״\"'”]$", before)):
+                    if len(mid) > 120 or len(mid.split()) > 14 or len(after) < 30 or (before and not re.search(r"[.!?:״\"'”]$", before)):
                         break
                     g[j:j + 1] = ([before] if before else []) + ["§§" + mid.rstrip(".:")] + [after.lstrip(" .:–-")]
                     done.append(f"כותרת ביניים הופרדה: \"{mid[:50]}\"")
