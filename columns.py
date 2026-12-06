@@ -912,8 +912,10 @@ def gemini(prompt: str):
                 txt = "".join(p.get("text", "") for p in parts if not p.get("thought"))
                 txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt.strip())
                 return json.loads(txt)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001  תשובה שבורה - עוד ניסיון אחד
                 print(f"::warning title=Gemini parse::{type(e).__name__}: {r.text[:300]}", flush=True)
+                if t < 2:
+                    continue
                 return None
     return None
 
