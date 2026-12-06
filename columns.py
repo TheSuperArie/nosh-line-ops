@@ -3,6 +3,8 @@
   scan  - שישי 7:00 / 9:00 / 10:00 (ARG = השעה). המייל נשלח רק כשכל הכותבים עלו, או ב-10:00 עם מה שיש.
           ARG=test - בדיקה: חלון של 6 ימים אחורה ושליחה מיד.
   build - אחרי "שלח" בדף הבחירה (Make): V = "week|i0,i3,...|A5|A4", S = חתימה.
+          4th part: G = שליחה לקבוצה, V = "בדוק ותקן" (בדיקה מחדש + טורים שעלו מאוחר), N = בלי מייל (בדיקה ידנית).
+          כל בנייה עוברת בדיקה מול האתר (ותיקון AI אם יש secret בשם GEMINI_API_KEY) לפני השליחה.
   probe - בדיקת אתרים (ARG = כתובות מופרדות ב-;;)."""
 import os, re, sys, json, html, time, hmac, hashlib, base64, smtplib, difflib
 from datetime import datetime, timedelta, date
@@ -789,6 +791,234 @@ def impose_booklet(src: str, dst: str) -> int:
     return n // 4
 
 
+# ---------- בדיקה ותיקון: השוואה לאתר (קוד) + Gemini (אם יש מפתח) ----------
+# כל בנייה עוברת בדיקה לפני השליחה. תיקוני ה-AI מוגבלים לפעולות על הטקסט שכבר קיים או שנמצא באתר
+# (מחיקת זבל/כפילות, הפרדת כותרת ביניים, פיצול/איחוד פסקה, השלמת קטע מהאתר) - ה-AI לא כותב ולא מנסח טקסט.
+# התוצאה נשמרת במצב (wk.ai) כך שבנייה חוזרת / שליחה לקבוצה יוצאות זהות. כפתור "בדוק ותקן" = בדיקה מחדש בלי זיכרון.
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODELS = list(dict.fromkeys(m for m in (os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash") if m))
+_gem_last = 0.0
+
+
+def ref_of(page: str) -> tuple[str, bool]:
+    """טקסט הייחוס מהאתר: articleBody (JSON-LD), ואם אין - פסקאות <p> שבתוך <article>."""
+    ab = ld_article(page).get("articleBody") or ""
+    if not ab:
+        m = re.search(r'"articleBody"\s*:\s*"((?:[^"\\]|\\.)*)"', page)
+        if m:
+            try:
+                ab = json.loads('"' + m.group(1) + '"')
+            except Exception:  # noqa: BLE001
+                ab = ""
+    ab = html.unescape(re.sub(r"<[^>]+>", "\n", ab))
+    ab = re.sub(r"https?://\S+", " ", ab).replace("‏", " ").strip()
+    if len(ab) > 400:
+        return ab, True
+    m = re.search(r"<article\b.*?</article>", page, re.S)
+    blk = m.group(0) if m else page
+    raw = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", x))).strip()
+           for x in re.findall(r"<p\b[^>]*>(.*?)</p>", blk, re.S)]
+    return "\n".join(x for x in raw if len(x) > 50), False
+
+
+def code_check(paras: list, ref: str) -> dict:
+    out_n = _norm(" ".join(p.lstrip("§") for p in paras))
+    sents = [x.strip() for x in re.split(r"(?<=[.!?:])\s+|\n+", ref) if len(_norm(x)) > 25]
+    miss = [x for x in sents if _norm(x)[:35] not in out_n or _norm(x)[-35:] not in out_n]
+    total = sum(len(_norm(x)) for x in sents) or 1
+    rn = _norm(ref)
+    extra = [k for k, p in enumerate(paras) if not p.startswith("§§") and _norm(p)[:50] not in rn]
+    return {"cov": 1 - sum(len(_norm(x)) for x in miss) / total, "miss": miss, "extra": extra}
+
+
+def _loose(hay: str, needle: str):
+    """מיקום של needle בתוך hay בלי תלות ברווחים/פיסוק/סוגי מירכאות. מחזיר (start, end) או None."""
+    toks = re.findall(r"\w+", needle or "")
+    if not toks:
+        return None
+    m = re.search(r"\W*".join(map(re.escape, toks)), hay)
+    return (m.start(), m.end()) if m else None
+
+
+def gemini(prompt: str):
+    global _gem_last
+    if not GEMINI_KEY:
+        return None
+    for model in GEMINI_MODELS:
+        for t in range(3):
+            wait = 6.5 - (time.time() - _gem_last)  # מסלול חינמי: עד ~10 בקשות בדקה
+            if wait > 0:
+                time.sleep(wait)
+            _gem_last = time.time()
+            try:
+                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                  headers={"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"},
+                                  json={"contents": [{"parts": [{"text": prompt}]}],
+                                        "generationConfig": {"responseMimeType": "application/json", "temperature": 0}},
+                                  timeout=180)
+            except Exception as e:  # noqa: BLE001
+                print(f"::warning title=Gemini::{type(e).__name__}", flush=True)
+                continue
+            if r.status_code == 404:
+                print(f"::notice title=Gemini::model {model} not found - next", flush=True)
+                break
+            if r.status_code in (429, 500, 502, 503):
+                time.sleep(20 * (t + 1))
+                continue
+            if r.status_code != 200:
+                print(f"::warning title=Gemini {r.status_code}::{r.text[:300]}", flush=True)
+                return None
+            try:
+                parts = r.json()["candidates"][0]["content"]["parts"]
+                txt = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt.strip())
+                return json.loads(txt)
+            except Exception as e:  # noqa: BLE001
+                print(f"::warning title=Gemini parse::{type(e).__name__}: {r.text[:300]}", flush=True)
+                return None
+    return None
+
+
+AI_PROMPT = """You are proofreading the automatic text extraction of a Hebrew newspaper opinion column, before it is printed in a booklet.
+EXTRACTED = the paragraphs exactly as they will be printed, numbered P0, P1, ... Lines marked [כותרת] are subheadings.
+REFERENCE = the article text from the newspaper website (may lack paragraph breaks, may include some site junk).
+
+Report ONLY extraction problems, as operations:
+- "insert": text of the column that appears in REFERENCE but is missing from EXTRACTED. "text" = copied EXACTLY from REFERENCE; "p" = insert after paragraph p (-1 = at the very beginning).
+- "delete": paragraph p is not part of the column text: site labels/menus, "read more"/join/newsletter prompts, photo captions, author bio or email line, a pull-quote or paragraph that duplicates text appearing elsewhere.
+- "subhead": a subheading is glued into paragraph p. "text" = the subheading words exactly as they appear in p.
+- "split": paragraph p clearly contains two paragraphs (e.g. an obvious change of topic, or REFERENCE breaks there). "at" = the exact first 5-10 words of the new paragraph, as they appear in p.
+- "join": paragraph p was wrongly broken in the middle of a sentence; join it with p+1.
+Never rewrite, correct spelling or change wording. Ignore differences in punctuation, quote marks, whitespace, and the headline/subtitle/byline (they are printed separately).
+If everything is fine return no fixes. Problems that cannot be expressed with these operations go to "notes" (short, in Hebrew).
+Answer JSON only: {"fixes":[{"op":"insert|delete|subhead|split|join","p":0,"text":"","at":"","why":"short Hebrew reason"}],"notes":[]}
+
+Automatic code comparison (may contain false alarms):
+HINTS
+
+EXTRACTED:
+PARAS
+
+REFERENCE:
+REF"""
+
+
+def apply_fixes(paras: list, fixes: list, ref: str, has_ab: bool) -> tuple[list, list]:
+    """מפעיל רק תיקונים שעוברים בדיקה מול הטקסט עצמו. מחזיר (פסקאות חדשות, תיאורי התיקונים שבוצעו)."""
+    n = len(paras)
+    groups = [[x] for x in paras]
+    head = []  # הוספה לפני הפסקה הראשונה
+    rn = _norm(ref)
+    out_n = _norm(" ".join(p.lstrip("§") for p in paras))
+    done = []
+    good = [f for f in fixes[:40] if isinstance(f, dict) and isinstance(f.get("p"), int) and -1 <= f["p"] < n]
+    for f in sorted(good, key=lambda f: -f["p"]):  # מהסוף להתחלה - המספור של הקודמות לא זז
+        op, k = f.get("op"), f["p"]
+        why = str(f.get("why", ""))[:80]
+        g = groups[k] if k >= 0 else head
+        if op == "insert":
+            sp = _loose(ref, f.get("text", ""))
+            if not sp:
+                continue
+            e = sp[1]
+            while e < len(ref) and ref[e] in ".!?:״\"'”)…":  # כולל סימן הסוף
+                e += 1
+            t = re.sub(r"\s+", " ", ref[sp[0]:e]).strip()
+            nt = _norm(t)
+            if len(nt) < 20 or nt[:40] in out_n:
+                continue
+            g.append(t)
+            out_n += nt
+            done.append(f"הושלם קטע חסר ({len(t.split())} מילים)" + (f" – {why}" if why else ""))
+        elif op == "delete" and k >= 0 and g:
+            p = g[0].lstrip("§")
+            np_ = _norm(p)
+            dup = any(np_ and np_ in _norm(q.lstrip("§")) for j, q in enumerate(paras) if j != k and len(_norm(q)) > len(np_) // 2)
+            if dup or np_[:50] not in rn or (not has_ab and len(p) < 80):  # רק מה שלא חלק מהטור באתר, או כפילות
+                done.append(f"נמחק: \"{p[:60]}{'…' if len(p) > 60 else ''}\"" + (f" – {why}" if why else ""))
+                groups[k] = []
+        elif op in ("subhead", "split") and k >= 0:
+            needle = f.get("text") if op == "subhead" else f.get("at")
+            for j, x in enumerate(g):
+                if x.startswith("§§"):
+                    continue
+                sp = _loose(x, needle)
+                if not sp:
+                    continue
+                before, mid, after = x[:sp[0]].strip(), x[sp[0]:sp[1]].strip(), x[sp[1]:].strip()
+                if op == "subhead":
+                    if len(mid) > 120 or len(after) < 30 or (before and not re.search(r"[.!?:״\"'”]$", before)):
+                        break
+                    g[j:j + 1] = ([before] if before else []) + ["§§" + mid.rstrip(".:")] + [after.lstrip(" .:–-")]
+                    done.append(f"כותרת ביניים הופרדה: \"{mid[:50]}\"")
+                else:
+                    if len(before) < 30 or len(x) - sp[0] < 30:
+                        break
+                    g[j:j + 1] = [before, x[sp[0]:].strip()]
+                    done.append("פסקה פוצלה" + (f" – {why}" if why else ""))
+                break
+        elif op == "join" and 0 <= k < n - 1 and g and groups[k + 1] and not g[-1].startswith("§§") \
+                and not groups[k + 1][0].startswith("§§") and len(g[-1]) + len(groups[k + 1][0]) < 2500:
+            g[-1] = g[-1] + " " + groups[k + 1].pop(0)
+            done.append("חוברו שני חלקים של אותה פסקה")
+    out = head + [x for g in groups for x in g if x and len(x.strip("§ ")) > 1]
+    return out, done[::-1]
+
+
+def review(a: dict, wk: dict, fresh: bool = False) -> dict:
+    """בודק טור אחד מול האתר ומתקן במקום (a['paras']). מחזיר רשומת דוח."""
+    page = a.get("page_has") or ""
+    if not page:
+        _, page = fetch(a["url"], il=any(s[0] in NEEDS_IL for w in WRITERS if w[0] == a["writer"] for s in w[2]))
+    ref, has_ab = ref_of(page)
+    paras = a["paras"]
+    h = hashlib.sha1("\n".join(paras).encode()).hexdigest()[:12]
+    rec = {"writer": a["writer"], "done": [], "notes": [], "ai": False}
+    cache = wk.setdefault("ai", {})
+    c = cache.get(a["url"])
+    if c and c.get("h") == h and not fresh:
+        fixes, notes, rec["ai"] = c.get("fixes", []), c.get("notes", []), c.get("ai", False)
+    else:
+        chk = code_check(paras, ref) if ref else {"cov": 1, "miss": [], "extra": []}
+        fixes, notes = [], []
+        if GEMINI_KEY and ref:
+            hints = (f"coverage {chk['cov']:.0%}; sentences possibly missing: "
+                     + " | ".join(x[:160] for x in chk["miss"][:12])
+                     + "; paragraphs not found in REFERENCE: " + ", ".join(f"P{k}" for k in chk["extra"][:20]))
+            pl = "\n".join(f"P{k}: " + ("[כותרת] " + p[2:] if p.startswith("§§") else p) for k, p in enumerate(paras))
+            res = gemini(AI_PROMPT.replace("HINTS", hints).replace("PARAS", pl[:60000]).replace("REF", ref[:60000]))
+            if isinstance(res, dict):
+                rec["ai"] = True
+                fixes = [f for f in res.get("fixes") or [] if isinstance(f, dict)]
+                notes = [str(x)[:200] for x in res.get("notes") or [] if str(x).strip()][:5]
+        if not rec["ai"] and chk["cov"] < 0.97:
+            notes.append(f"לפי השוואה לאתר חסרים כ-{1 - chk['cov']:.0%} מהטקסט")
+        cache[a["url"]] = {"h": h, "fixes": fixes, "notes": notes, "ai": rec["ai"]}
+    new, done = apply_fixes(paras, fixes, ref, has_ab) if fixes else (paras, [])
+    a["paras"] = new
+    rec["done"], rec["notes"] = done, notes
+    after = code_check(new, ref) if ref else {"cov": 1}
+    rec["cov"] = round(after["cov"], 3)
+    a["h"] = hashlib.sha1("\n".join(new).encode()).hexdigest()[:12]
+    print(f"::notice title=CHECK {a['writer']}::cov={after['cov']:.0%} ai={rec['ai']} fixed={len(done)} notes={len(notes)}"
+          + "".join(f" | {d}" for d in done)[:600], flush=True)
+    return rec
+
+
+def report_html(recs: list) -> str:
+    ok = [r for r in recs if not r["done"] and not r["notes"]]
+    ai = any(r["ai"] for r in recs)
+    rows = []
+    for r in recs:
+        if r["done"] or r["notes"]:
+            items = "".join(f"<li>🔧 {esc(d)}</li>" for d in r["done"]) + "".join(f"<li>⚠️ {esc(x)}</li>" for x in r["notes"])
+            rows.append(f"<li><b>{esc(r['writer'])}</b> ({r['cov']:.0%} מהטקסט שבאתר)<ul style='margin:2px 0'>{items}</ul></li>")
+    how = "השוואה לאתר + בדיקת AI" if ai else "השוואה לאתר"
+    return (f"<div style='background:#f6f1e7;border-radius:10px;padding:8px 14px;margin:12px 0;font-size:14px'>"
+            f"<b>🔍 בדיקה ({how}):</b> {len(ok)} מתוך {len(recs)} טורים תקינים בלי שינוי."
+            + (f"<ul style='margin:4px 0'>{''.join(rows)}</ul>" if rows else "") + "</div>")
+
+
 def do_build() -> None:
     def b64(x: str) -> str:
         return base64.b64decode(x + "=" * (-len(x) % 4)).decode("utf-8", "replace") if x else ""
@@ -799,10 +1029,12 @@ def do_build() -> None:
     parts = v.split("|")
     w, ids, fmt = parts[0], [i for i in (parts[1] if len(parts) > 1 else "").split(",") if i], (parts[2] if len(parts) > 2 else "A5")
     fmt = "A4" if fmt.upper() == "A4" else "A5"
-    share = len(parts) > 3 and parts[3] == "G"
-    tag = next((x[2:] for x in parts[3:] if x.startswith("T:")), "")  # ידני: תוספת לנושא המייל (למשל "מתוקן")  # כפתור "שלח לכל שאר הנמענים" (רק במייל של אריה)
+    share = len(parts) > 3 and parts[3] == "G"  # כפתור "שלח לכל שאר הנמענים" (רק במייל של אריה)
+    check = len(parts) > 3 and parts[3] == "V"  # כפתור "בדוק ותקן": בדיקה מחדש + טורים שעלו מאוחר → מתוקן / "תקין"
+    nomail = "N" in parts[3:]  # ידני: בלי מייל (רק לוג)
+    tag = next((x[2:] for x in parts[3:] if x.startswith("T:")), "")  # ידני: תוספת לנושא המייל (למשל "מתוקן")
     trusted = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-    if not trusted and not hmac.compare_digest(sig, sign(w, "share" if share else "cols")):
+    if not trusted and not hmac.compare_digest(sig, sign(w, "share" if share else "check" if check else "cols")):
         sys.exit("bad signature")
     week, _, r = w.partition("~")
     r = int(r) if r.isdigit() else 0
@@ -817,13 +1049,38 @@ def do_build() -> None:
         if not GROUP:
             send_mail("📰 טורי סוף השבוע - אין קבוצה", "<p>לא הוגדרו נמענים לקבוצה (secret בשם COLUMNS_GROUP ב-nosh-line-ops).</p>")
             return
-        key = f"{','.join(sorted(ids))}|{fmt}"
+        key = f"{','.join(sorted(ids))}|{fmt}|{wk.get('rev', 0)}"  # rev עולה אחרי כל "מתוקן" - אפשר לשלוח לקבוצה שוב
         if key in wk.get("shared", []) and not os.environ.get("FORCE"):
             send_mail("📰 טורי סוף השבוע - כבר נשלח לקבוצה",
                       "<p>הקובץ הזה כבר נשלח לכל הקבוצה השבוע, אז לא שלחתי אותו שוב.</p>")
             return
     fri = date.fromisoformat(week)
     since = datetime.combine(fri - timedelta(days=6), datetime.min.time(), IL_TZ)
+    added = []
+    if check:  # טורים שלא עלו בזמן הסריקה - אולי עלו בינתיים (קלמן 27/11, 4/12). מקבלים מספר חדש, הישנים לא זזים
+        since2 = datetime.combine(fri - timedelta(days=1), datetime.min.time(), IL_TZ)
+        until2 = datetime.combine(fri, datetime.min.time(), IL_TZ).replace(hour=16)
+        have = {it["writer"] for it in wk["items"]}
+        nxt = max([int(it["id"][1:]) for it in wk["items"] if it["id"][1:].isdigit()] + [-1]) + 1
+        for name, paper, sources in WRITERS:
+            if name in have:
+                continue
+            try:
+                found = [a for a in find_columns(name, sources, since2 - timedelta(hours=36) if name in EARLY else since2, until2)
+                         if status_of(a) == 1]
+            except Exception as e:  # noqa: BLE001
+                print(f"::warning title=LATE {name}::{type(e).__name__}: {e}", flush=True)
+                continue
+            if found:
+                a = max(found, key=lambda a: sum(len(p.split()) for p in a["paras"]))
+                it = {"writer": name, "paper": paper, "url": a["url"], "title": a["title"], "sub": a["sub"][:300], "date": a["date"],
+                      "status": 1, "default": 1, "words": sum(len(p.split()) for p in a["paras"]), "id": f"i{nxt}", "late": 1}
+                nxt += 1
+                wk["items"].append(it)
+                added.append(it)
+                wk["missing"] = [m for m in wk.get("missing", []) if m != name]
+                print(f"::notice title=LATE {name}::{a['title'][:60]}", flush=True)
+        ids = ids + [it["id"] for it in added]
     chosen = [it for it in wk["items"] if it["id"] in ids] or [it for it in wk["items"] if it.get("default")]
     arts, skipped = [], []
     for it in chosen:
@@ -845,6 +1102,31 @@ def do_build() -> None:
         return
     order = {p: i for i, p in enumerate(PAPER_ORDER)}
     arts.sort(key=lambda a: (order.get(a["paper"], 99), [w[0] for w in WRITERS].index(a["writer"]) if a["writer"] in [w[0] for w in WRITERS] else 99))
+    recs = []
+    for a in arts:  # בדיקה ותיקון לפני הבנייה (בכל בנייה; בכפתור הבדיקה - מחדש בלי זיכרון)
+        try:
+            recs.append(review(a, wk, fresh=check))
+        except Exception as e:  # noqa: BLE001  בדיקה שנכשלה לא עוצרת את הקובץ
+            print(f"::warning title=CHECK {a['writer']}::{type(e).__name__}: {e}", flush=True)
+            a["h"] = hashlib.sha1("\n".join(a["paras"]).encode()).hexdigest()[:12]
+    sigs = wk.setdefault("sig", {})
+    changed = []
+    if check:
+        for a, rec in zip(arts, recs):
+            if (a["url"] in sigs and sigs[a["url"]] != a["h"]) or (a["url"] not in sigs and rec["done"]):
+                changed.append(a["writer"])
+    for a in arts:
+        sigs[a["url"]] = a.get("h", "")
+    if check and not changed and not added and not nomail:
+        send_mail(f"📰 טורי סוף השבוע {wk.get('title', '')} - נבדק ✓",
+                  "<p>בדקתי שוב את כל הטורים שבחרת מול האתרים - <b>אין מה לתקן</b>, הקובץ שקיבלת הוא הסופי.</p>"
+                  + report_html(recs) + (f"<p>עדיין לא עלו: {esc(', '.join(wk.get('missing', [])))}</p>" if wk.get("missing") else ""),
+                  to=to)
+        save_state(state)
+        return
+    if check:
+        wk["rev"] = wk.get("rev", 0) + 1
+        tag = tag or "מתוקן"
     from weasyprint import HTML
     title, hdate = wk.get("title", ""), wk.get("hdate", "")
     if not title:
@@ -877,16 +1159,31 @@ def do_build() -> None:
                "<p><b>איך מדפיסים:</b> הדפסה <b>דו-צדדית</b> (היפוך בצד הארוך), בגודל אמיתי (100%).</p>")
     lst = "".join(f"<li><b>{esc(a['writer'])}</b> ({esc(a['paper'])}) – {esc(a['title'])}</li>" for a in arts)
     skip = (f"<p>⚠️ לא נכנסו (לא עלו / בתשלום): {esc(', '.join(skipped))}</p>" if skipped else "")
-    if os.environ.get("ARG") == "nomail" or os.environ.get("NOMAIL"):
-        print("::notice title=BUILD::" + final, flush=True)
+    if os.environ.get("ARG") == "nomail" or os.environ.get("NOMAIL") or nomail:
+        print("::notice title=BUILD::" + final + f" | changed={changed} added={[it['writer'] for it in added]}", flush=True)
+        if os.environ.get("STATE_OUT"):  # בדיקה: לא נוגעים במצב האמיתי
+            json.dump(state, open(os.environ["STATE_OUT"], "w"), ensure_ascii=False)
         return
     head = f"<h3 style='margin:0'>טורי סוף השבוע {esc(title)}</h3>{how}<ol>{lst}</ol>"
     if share:  # לכל הקבוצה בעותק נסתר (אריה ב"אל"), במנות של עד 90
         for i in range(0, len(GROUP), BCC_CHUNK):
             send_mail(f"📰 {name}", head + "<p>שבת שלום!</p>", final, to=GMAIL_USER, bcc=GROUP[i:i + BCC_CHUNK])
-        wk.setdefault("shared", []).append(f"{','.join(sorted(ids))}|{fmt}")
+        wk.setdefault("shared", []).append(f"{','.join(sorted(ids))}|{fmt}|{wk.get('rev', 0)}")
         save_state(state)
         return
+    btn_css = ("display:inline-block;padding:10px 22px;border-radius:24px;color:#fff;font-weight:bold;"
+               "font-size:16px;text-decoration:none;margin-left:8px")
+    check_btn = ""
+    if CLICK_URL:
+        cv = f"{w}|{','.join(it['id'] for it in chosen)}|{fmt}|V"
+        clink = f"{CLICK_URL}?k=cols&id={quote(cv)}&s={sign(w, 'check')}"
+        check_btn = (f'<p style="margin:14px 0 2px"><a href="{html.escape(clink)}" style="{btn_css};background:#7a5c2e">🔍 בדוק שוב ותקן</a></p>'
+                     '<p style="color:#8a7a62;font-size:13px;margin:0">בודק שוב מול האתרים (וגם טורים שעלו מאוחר). '
+                     'אם יש שינוי - יגיע קובץ "מתוקן", ואם לא - מייל קצר שהכול תקין.</p>')
+    changes = ""
+    if check:
+        changes = ("<p>" + (f"🆕 נוספו (עלו מאוחר): <b>{esc(', '.join(it['writer'] for it in added))}</b><br>" if added else "")
+                   + (f"🔧 תוקנו: <b>{esc(', '.join(changed))}</b>" if changed else "") + "</p>")
     share_btn = ""
     if r == 0 and GROUP and CLICK_URL:
         sv = f"{w}|{','.join(it['id'] for it in chosen)}|{fmt}|G"
@@ -897,7 +1194,8 @@ def do_build() -> None:
                      '<p style="color:#8a7a62;font-size:13px;margin:0">אותו קובץ בדיוק יישלח לכל הקבוצה בעותק נסתר.</p>')
     if tag:
         head = f"<p style='font-size:17px'><b>🔧 {esc(tag)}</b></p>" + head
-    send_mail(f"📰 {name}" + (f" - {tag}" if tag else ""), head + skip + share_btn + "<p>שבת שלום!</p>", final, to=to)
+    send_mail(f"📰 {name}" + (f" - {tag}" if tag else ""),
+              head + changes + skip + (report_html(recs) if recs else "") + share_btn + check_btn + "<p>שבת שלום!</p>", final, to=to)
     wk.setdefault("built", []).append({"at": datetime.now(IL_TZ).isoformat()[:16], "fmt": fmt, "n": len(arts), "r": r})
     save_state(state)
 
@@ -1085,7 +1383,7 @@ def main() -> None:
     if step == "check":  # רק בודק אילו ערכים חסרים ב-secrets (בלי להדפיס אותם)
         have = {"user": GMAIL_USER, "link": SECRET, "click": CLICK_URL, "GMAIL_APP_PASSWORD": GMAIL_PASS,
                 "TS_OAUTH_CLIENT_ID": os.environ.get("TS_ID", ""), "COLUMNS_ALSO": ",".join(RECIPIENTS[1:]),
-                "COLUMNS_GROUP": ",".join(GROUP)}
+                "COLUMNS_GROUP": ",".join(GROUP), "GEMINI_API_KEY": GEMINI_KEY}
         for n, v in have.items():
             print(f"::notice title=CHECK {n}::{'יש' if v else 'חסר'}", flush=True)
         return
