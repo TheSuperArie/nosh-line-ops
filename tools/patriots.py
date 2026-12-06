@@ -21,6 +21,17 @@ def ym(name, **p):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
+CLAIM = DONE.replace("_done.json", "_claim.json") if DONE.endswith("_done.json") else ""
+
+
+def read_json(path, default):
+    try:
+        q = urllib.parse.urlencode({"token": KEY, "path": path})
+        return json.loads(urllib.request.urlopen(API + "DownloadFile?" + q, timeout=60).read().decode() or "null") or default
+    except Exception:  # noqa: BLE001
+        return default
+
+
 def done_list():
     try:
         q = urllib.parse.urlencode({"token": KEY, "path": DONE})
@@ -54,6 +65,8 @@ if not vid and os.environ.get("WATCH") == "1":
     dates = {ev.strftime("%d.%m.%Y"), f"{ev.day}.{ev.month}.{ev.year}", ev.strftime("%d.%m.%y"), f"{ev.day}.{ev.month}.{str(ev.year)[2:]}"}
     end = time.time() + 60 * int(os.environ.get("UNTIL") or 180)
     done0, n = done_list(), 0
+    base = None  # (06/12) סרטונים מתאימים שכבר היו בערוץ בבדיקה הראשונה - כל סרטון מתאים חדש אחריהם = הפרק של הערב,
+    # גם אם התאריך בכותרת שגוי (5/12 עלה בכותרת "5.10.2026" ולא נתפס עד 01:39)
     print(f"::notice title={LABEL} watch::מחכה לפרק של {ev} עד {int(os.environ.get('UNTIL') or 180)} דק'", flush=True)
     while not vid and time.time() < end:
         n += 1
@@ -70,10 +83,28 @@ if not vid and os.environ.get("WATCH") == "1":
                 pass
         if n == 1:
             print(f"::notice title={LABEL} watch list::{len(cands)} סרטונים, ראשון: {(cands[0][1] if cands else (r.stderr or '')[-200:])[:90]}", flush=True)
-        for v, t in cands:
-            if all(w in t for w in MATCH) and any(d in t for d in dates) and v not in done0:
+        good = [(v, t) for v, t in cands if all(w in t for w in MATCH)]
+        if base is None and (cands or n >= 3):
+            base = {v for v, _ in good}
+        if n % 3 == 0:  # ריצה אחרת (גיבוי ה-RSS מהשרת) כבר העלתה את הפרק של הערב? - אין מה לחכות
+            done0 = done_list()
+            if any(v in done0 for v, _ in good if v not in (base or set())):
+                print(f"::notice title={LABEL} watch::הפרק של הערב כבר הועלה בריצה אחרת - מסיימים", flush=True)
+                sys.exit(0)
+        for v, t in good:
+            if v in done0:
+                continue
+            by_date = any(d in t for d in dates)
+            if by_date or (base is not None and n > 1 and v not in base):
                 vid = v
-                print(f"::notice title={LABEL} found::{t[:80]} ({v}) אחרי {n} בדיקות", flush=True)
+                why = "" if by_date else " (חדש בערוץ - בלי תאריך הערב בכותרת)"
+                print(f"::notice title={LABEL} found::{t[:80]} ({v}) אחרי {n} בדיקות{why}", flush=True)
+                if CLAIM:  # מסמנים שהריצה הזו מורידה, כדי שגיבוי ה-RSS לא יעלה כפול
+                    try:
+                        ym("UploadTextFile", what=CLAIM, contents=json.dumps({"vid": v, "t": time.time()}))
+                    except Exception:  # noqa: BLE001
+                        pass
+                os.environ["CLAIMED"] = "1"
                 break
         if not vid:
             time.sleep(20)
@@ -87,8 +118,15 @@ if not vid:  # בלי מזהה - הסרטון האחרון מהערוץ שמתא
         if all(w in t for w in MATCH):
             vid = re.search(r"<yt:videoId>([^<]+)", e).group(1)
             break
-done = done_list()
-TEST = os.environ.get("TEST") == "1"  # בדיקה: מעלה לתיקיית AgentCode ולא מסמן כבוצע
+TEST = os.environ.get("TEST") == "1"
+if vid and CLAIM and not TEST and os.environ.get("CLAIMED") != "1":
+    import time
+    c = read_json(CLAIM, {})
+    if c.get("vid") == vid and time.time() - float(c.get("t") or 0) < 25 * 60 and vid not in done_list():
+        print(f"::notice title={LABEL} wait::ריצת ההמתנה כבר מורידה את {vid} - מחכים עד 25 דק' שתסיים", flush=True)
+        while time.time() - float(c.get("t") or 0) < 25 * 60 and vid not in done_list():
+            time.sleep(30)
+done = done_list()  # בדיקה: מעלה לתיקיית AgentCode ולא מסמן כבוצע
 if not vid or (vid in done and not TEST):
     print(f"::notice title={LABEL}::nothing to do ({vid or 'no episode'})")
     sys.exit(0)

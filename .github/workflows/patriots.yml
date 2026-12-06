@@ -5,7 +5,8 @@ on:
   repository_dispatch:
     types: [patriots, ytline]
   workflow_dispatch:
-concurrency: ${{ github.event.action || 'manual' }}  # הפטריוטים בנפרד מסדרות אחרות (ytline)
+# הפטריוטים בנפרד מסדרות אחרות (ytline); (06/12) ריצת ההמתנה בקבוצה משלה - כדי שגיבוי ה-RSS לא יחכה לה בתור שעות
+concurrency: ${{ github.event.action || 'manual' }}${{ github.event.client_payload.watch == '1' && '-watch' || '' }}
 jobs:
   p:
     runs-on: ubuntu-latest
