@@ -126,6 +126,17 @@ dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=d
 note(f"הוקלטו {dur / 60:.1f} דק' ב-{len(parts)} חלקים, {os.path.getsize('/tmp/p.mp3') / 1048576:.1f}MB")
 if not TEST and dur < 30 * 60:
     note(f"קצר מדי ({dur / 60:.1f} דק') - בכל זאת מעלה", "warning")
+if not TEST:  # (07/12) הקלטה ישירה בשרת (c14rec_agent) היא הראשית - יוטיוב רק גיבוי: מחכים לה ובודקים שוב
+    time.sleep(max(0, (t1 + timedelta(minutes=9) - datetime.now(IL)).total_seconds()))
+    try:
+        again = json.loads(urllib.request.urlopen(API + "DownloadFile?" + urllib.parse.urlencode({"token": KEY, "path": DONE}),
+                                                  timeout=60).read().decode() or "[]")
+    except Exception:  # noqa: BLE001
+        again = []
+    if isinstance(again, list) and day in again:
+        note(f"{day} כבר הועלה מההקלטה בשרת - הגיבוי מיוטיוב לא מעלה")
+        sys.exit(0)
+    done = again if isinstance(again, list) else done
 folder = "/AgentCode" if TEST else FOLDER
 d = ym("GetIVR2Dir", path="ivr2:" + folder)
 nums = sorted(int(m.group(1)) for f in d.get("files") or [] if (m := re.match(r"^(\d{3})\.wav$", f.get("name", ""))))
