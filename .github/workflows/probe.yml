@@ -8,5 +8,6 @@ jobs:
     steps:
       - env:
           URL: ${{ github.event.client_payload.url }}
+          GREP: ${{ github.event.client_payload.grep }}
         run: |
-          for u in $URL; do echo "=== $u"; curl -sS -m 30 -A "Mozilla/5.0" "$u" | head -c 2500; echo; done
+          for u in $URL; do echo "=== $u"; if [ -n "$GREP" ]; then curl -sS -m 30 -A "Mozilla/5.0" "$u" | grep -iE -A2 "$GREP" | head -c 8000; else curl -sS -m 30 -A "Mozilla/5.0" "$u" | head -c 2500; fi; echo; done
