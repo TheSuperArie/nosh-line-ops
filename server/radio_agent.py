@@ -72,10 +72,39 @@ def rss(url, need_full):
                 continue
         m = re.search(r"<title>(.*?)</title>", it, re.S)
         t = re.sub(r"^<!\[CDATA\[|\]\]>$", "", html.unescape(m.group(1)).strip()) if m else ""
+        d = re.search(r"<description>(.*?)</description>", it, re.S)
+        d = re.sub(r"\s+", " ", re.sub(r"^<!\[CDATA\[|\]\]>$", "", html.unescape(d.group(1)).strip())) if d else ""
+        if need_full is True and "המלאה" not in t and d.startswith("התוכנית המלאה"):
+            t = d[:80]  # באתר 103 לפעמים הכותרת שגויה ("1") והתיאור הוא "התוכנית המלאה <תאריך>"
         enc = re.search(r'<enclosure[^>]*url="([^"]+)"', it)
         if t and enc and (need_full is not True or "המלאה" in t):
             out.append((t, t, html.unescape(enc.group(1))))
     return out
+
+
+SEG_PAGE = "https://103fm.maariv.co.il/program/%D7%90%D7%A8%D7%90%D7%9C-%D7%A1%D7%92%D7%9C.aspx"
+
+
+def site103(page):
+    """פרקי 'התוכנית המלאה' מדף התוכנית באתר 103 (מהחדש לישן): (מזהה, כותרת, 'p103:'+מזהה+'|'+קוד תוכנית)."""
+    pg = get(page)
+    out, ids = [], set()
+    for m in re.finditer(r">([^<>]*התוכנית המלאה[^<>]*)<", pg):
+        lk = re.findall(r"ZrqvnVq=([A-Z]+)&(?:amp;)?c41t4nzV[qQ]=([A-Z]+)", pg[max(0, m.start() - 4000):m.start()])
+        if lk and lk[-1][0] not in ids:
+            ids.add(lk[-1][0])
+            out.append((lk[-1][0], html.unescape(m.group(1)).strip(), f"p103:{lk[-1][0]}|{lk[-1][1]}"))
+    return out
+
+
+def p103_mp3(code):
+    """קישור mp3 של פרק 103 לפי דף ההטמעה (data-file="seg61226")."""
+    zid, prog = code.split("|")
+    a = get(f"https://103embed.maariv.co.il/?ZrqvnVq={zid}&c41t4nzVQ={prog}")
+    f = re.search(r'data-file="([a-z]+\d+)"', a)
+    if not f:
+        raise RuntimeError("no data-file in 103 embed page")
+    return "https://103files.streamgates.net/103files/" + f.group(1) + ".mp3"
 
 
 def gly():
@@ -123,7 +152,7 @@ SRC = {
     "103": lambda: rss("https://103fm.maariv.co.il/rss/mediarss.aspx?programId=262", True),
     "glz": lambda: rss(GLZ, False),
     "103b": lambda: rss("https://103fm.maariv.co.il/rss/mediarss.aspx?programId=627", True),
-    "seg": lambda: rss(SEG, "omny"),
+    "seg": lambda: site103(SEG_PAGE),  # עד 07/12 מפיד Omny (SEG) - דילג על ימים, למשל 6/12
     "kan": lambda: rss(KAN_KL, False),
 }
 FIRST_UPLOAD = {"seg", "kan", "babli"}  # בהפעלה הראשונה מעלים מיד את החדשה ביותר (ולא רק מהבאה)
@@ -176,6 +205,8 @@ def upload(url, folder, keep, title):
         if not c.returncode and os.path.exists(small) and os.path.getsize(small) < 300000:
             c = subprocess.CompletedProcess(c.args, 1, b"", b"too short")
     else:
+        if url.startswith("p103:"):
+            url = p103_mp3(url[5:])
         r = subprocess.run(["curl", "-sSL", "-m", "1800", "-A", UA, "-o", TMP, url], capture_output=True)
         if r.returncode or not os.path.exists(TMP) or os.path.getsize(TMP) < 500000:
             raise RuntimeError("download failed: " + r.stderr.decode("utf-8", "replace")[:150])
