@@ -70,7 +70,10 @@ def live_id():
 
 def manifest(vid):
     """כתובת HLS של השידור החי (פורמט נמוך עם שמע - מספיק לטלפון). קודם עם עוגיות, ואם נחסם - בלי."""
-    for extra in (["--cookies", "/tmp/cookies.txt"], ["--cookies", "/tmp/cookies.txt", "--extractor-args", "youtube:player_client=web_safari"],
+    # (07/12) יוטיוב חוסם לסירוגין את השידור החי מ-GitHub -> עוד לקוחות (ios/android_vr נותנים HLS לשידור חי בלי עוגיות)
+    ck = ["--cookies", "/tmp/cookies.txt"]
+    for extra in (ck, ck + ["--extractor-args", "youtube:player_client=web_safari"], ["--extractor-args", "youtube:player_client=ios"],
+                  ck + ["--extractor-args", "youtube:player_client=mweb"], ["--extractor-args", "youtube:player_client=android_vr"],
                   [], ["--extractor-args", "youtube:player_client=tv"]):
         r = subprocess.run(["yt-dlp", *extra, "-g", "-f", "91/92/93/94/bestaudio/best", "--no-warnings",
                             f"https://www.youtube.com/watch?v={vid}"], capture_output=True, text=True, timeout=180)
@@ -91,11 +94,13 @@ if wait > 0:
     url = manifest(vid) or url
     time.sleep(max(0, (t0 - datetime.now(IL)).total_seconds()))
 parts, fails = [], 0
-while (left := (t1 - datetime.now(IL)).total_seconds()) > 15 and fails < 30:
+while (left := (t1 - datetime.now(IL)).total_seconds()) > 15:  # (07/12) לא מוותרים עד סוף התוכנית - גם חצי תוכנית עדיפה על כלום
     if not url:
+        fails += 1
+        if fails % 5 == 0:  # אולי המזהה של השידור החי התחלף
+            vid = live_id()
         url = manifest(vid)
         if not url:
-            fails += 1
             time.sleep(20)
             continue
     p = f"/tmp/part{len(parts):02d}.mp3"
