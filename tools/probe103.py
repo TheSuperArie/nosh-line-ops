@@ -17,9 +17,11 @@ for u in [x for x in os.environ["URLS"].split(";;") if x]:
         for it in re.findall(r"<item>(.*?)</item>", s, re.S)[:14]:
             g = lambda t: re.sub(r"\s+", " ", re.sub(r"^<!\[CDATA\[|\]\]>$", "", html.unescape((re.search(rf"<{t}>(.*?)</{t}>", it, re.S) or [0, ""])[1]).strip()))
             enc = re.search(r'<enclosure[^>]*url="([^"]+)"', it)
-            print("ITEM", g("pubDate")[:16], "| T:", g("title")[:50], "| D:", g("description")[:90], "| full_in_desc:", "המלאה" in g("description"), "| enc:", bool(enc))
+            print("ITEM", g("pubDate")[:16], "| T:", g("title")[:50], "| D:", g("description")[:90], "| full_in_desc:", "המלאה" in g("description"), "| enc:", enc and enc.group(1)[:140])
         continue
     print("PID", sorted(set(re.findall(r"programId[=\"':\s]+(\d+)", s, re.I)))[:10])
+    print("AUD", sorted(set(re.findall(r"https?:[^\"'\s<>]+?\.(?:mp3|m4a|aac|m3u8)[^\"'\s<>]*", s.replace("\\/", "/"))))[:10])
+    print("SRC", sorted(set(re.findall(r"(?:src|file|url|audio)[\"']?\s*[:=]\s*[\"']([^\"']{10,200})", s, re.I)))[:20])
     print("MP3", sorted(set(re.findall(r"https?://[^\"'\s<>]+?\.mp3[^\"'\s<>]*", s)))[:10])
     print("RSS", sorted(set(re.findall(r"[^\"'\s<>]*rss[^\"'\s<>]*", s, re.I)))[:10])
     for m in re.finditer(r"המלאה", s):
