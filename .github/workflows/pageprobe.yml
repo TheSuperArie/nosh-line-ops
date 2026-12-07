@@ -14,3 +14,4 @@ jobs:
         env:
           URLS: ${{ github.event.client_payload.urls }}
           WORDS: ${{ github.event.client_payload.words }}
+          CLICK: ${{ github.event.client_payload.click }}

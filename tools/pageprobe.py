@@ -4,7 +4,7 @@ from playwright.async_api import async_playwright
 
 URLS = [u for u in os.environ["URLS"].split(";;") if u.strip()]
 WORDS = [w for w in (os.environ.get("WORDS") or "").split("|") if w]
-MEDIA = re.compile(r"m3u8|\.mp4|\.mpd|kaltura|vimeo|jwplayer|jwpcdn|brightcove|cloudfront|akamai|redge|vod|player|/api/|graphql|wp-json", re.I)
+MEDIA = re.compile(r"mp3|streamgates|ashx|asmx|WebMethod|m3u8|\.mp4|\.mpd|kaltura|vimeo|jwplayer|jwpcdn|brightcove|cloudfront|akamai|redge|vod|player|/api/|graphql|wp-json", re.I)
 
 
 async def main():
@@ -31,6 +31,14 @@ async def main():
             try:
                 await pg.goto(url, wait_until="domcontentloaded", timeout=60000)
                 await pg.wait_for_timeout(15000)
+                if os.environ.get("CLICK"):
+                    for sel in os.environ["CLICK"].split("|"):
+                        try:
+                            await pg.click(sel, timeout=5000)
+                            print("CLICKED", sel, flush=True)
+                            await pg.wait_for_timeout(12000)
+                        except Exception as e:
+                            print("NOCLICK", sel, str(e)[:80])
             except Exception as e:
                 print("ERR", str(e)[:200])
             links = await pg.eval_on_selector_all("a[href]", "els => els.map(e => [e.href, (e.innerText||e.title||'').trim().slice(0,80)])")
