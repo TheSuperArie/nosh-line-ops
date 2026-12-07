@@ -10,3 +10,5 @@ jobs:
       - run: python3 tools/probe103.py
         env:
           URLS: ${{ github.event.client_payload.urls }}
+          KW: ${{ github.event.client_payload.kw }}
+          KWN: ${{ github.event.client_payload.kwn }}

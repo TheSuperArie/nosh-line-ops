@@ -23,8 +23,8 @@ for u in [x for x in os.environ["URLS"].split(";;") if x]:
     print("AUD", sorted(set(re.findall(r"https?:[^\"'\s<>]+?\.(?:mp3|m4a|aac|m3u8)[^\"'\s<>]*", s.replace("\\/", "/"))))[:10])
     print("SRC", sorted(set(re.findall(r"(?:src|file|url|audio)[\"']?\s*[:=]\s*[\"']([^\"']{10,200})", s, re.I)))[:20])
     print("IDENT", sorted(set(re.findall(r"[\"'=/]([a-z]{2,10}\d{6})[\"'.&]", s)))[:20])
-    for kw in ("identifier", "streamgates", ".mp3", "ajax", "ZrqvnVq", "fetch("):
-        for m in list(re.finditer(re.escape(kw), s))[:3]:
+    for kw in [k for k in os.environ.get("KW", "").split("|") if k] or ("identifier", "streamgates", ".mp3", "ajax", "ZrqvnVq", "fetch("):
+        for m in list(re.finditer(re.escape(kw), s))[:int(os.environ.get("KWN") or 3)]:
             print("KW", kw, re.sub(r"\s+", " ", s[max(0, m.start()-200):m.end()+200]))
     print("MP3", sorted(set(re.findall(r"https?://[^\"'\s<>]+?\.mp3[^\"'\s<>]*", s)))[:10])
     print("RSS", sorted(set(re.findall(r"[^\"'\s<>]*rss[^\"'\s<>]*", s, re.I)))[:10])
