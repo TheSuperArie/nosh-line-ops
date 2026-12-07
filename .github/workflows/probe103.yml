@@ -1,0 +1,12 @@
+name: probe103
+on:
+  repository_dispatch:
+    types: [probe103]
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/probe103.py
+        env:
+          URLS: ${{ github.event.client_payload.urls }}

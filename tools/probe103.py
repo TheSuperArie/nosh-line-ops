@@ -1,0 +1,18 @@
+"""אבחון 103FM: דף תוכנית/פרק - programId, קישורי mp3, פריטי 'המלאה'. env URLS (;;)"""
+import html, os, re, urllib.request
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"}
+get = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=40).read().decode("utf-8", "replace")
+for u in [x for x in os.environ["URLS"].split(";;") if x]:
+    print("=====", u)
+    try:
+        s = get(u)
+    except Exception as e:
+        print("ERR", e); continue
+    print("LEN", len(s))
+    print("PID", sorted(set(re.findall(r"programId[=\"':\s]+(\d+)", s, re.I)))[:10])
+    print("MP3", sorted(set(re.findall(r"https?://[^\"'\s<>]+?\.mp3[^\"'\s<>]*", s)))[:10])
+    print("RSS", sorted(set(re.findall(r"[^\"'\s<>]*rss[^\"'\s<>]*", s, re.I)))[:10])
+    for m in re.finditer(r"המלאה", s):
+        print("FULL", re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(s[max(0, m.start() - 400):m.end() + 200])))[-260:])
+    for h in sorted(set(re.findall(r'href="([^"]*media\.aspx[^"]*)"', s, re.I)))[:15]:
+        print("MEDIA", html.unescape(h))
