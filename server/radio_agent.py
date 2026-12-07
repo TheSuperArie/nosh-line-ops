@@ -100,13 +100,20 @@ def babli():
     return [(lk, lk, "babli:" + lk) for lk in links]
 
 
+class NoVideo(RuntimeError):
+    """כתבה בלי וידאו (למשל טור דעה) - לא מהדורה."""
+
+
+NOVIDEO_GIVEUP = 3  # כתבה בלי וידאו: אחרי 3 בדיקות (15 דק') מדלגים עליה ולא נתקעים עליה כל הערב
+
+
 def babli_stream(slug):
     """(כותרת, קישור HLS בשמע הנמוך ביותר) מתוך דף הכתבה."""
     a = get("https://www.babli.co.il/mayriv/" + slug)
     t = html.unescape((re.search(r"<title>(.*?)</title>", a, re.S) or [0, slug])[1]).split("|")[0].strip()
     m = re.search(r"https://stream\.babli\.co\.il/[0-9a-f-]+/", a)
     if not m:
-        raise RuntimeError("no video in page")
+        raise NoVideo("no video in page")
     return t, m.group(0) + "240p/video.m3u8"
 
 
@@ -214,12 +221,26 @@ def cycle(st):
             log("first look", name, len(items), "(not uploading old ones)")
             save(st)
             continue
+        fails = st.setdefault("fails", {}).setdefault(name, {})
+        for k in [k for k in fails if k not in {i[0] for i in items}]:
+            del fails[k]
         for iid, title, url in [i for i in items if i[0] not in seen][:1]:  # רק החדש ביותר
-            log("new", name, title[:50], "- downloading")
+            if not fails.get(iid):
+                log("new", name, title[:50], "- downloading")
             try:
                 upload(url, folder, keep, title)
+                fails.pop(iid, None)
                 if name in ONCE_A_DAY:
                     st.setdefault("done", {})[name] = today
+            except NoVideo:
+                n = fails[iid] = fails.get(iid, 0) + 1
+                if n >= NOVIDEO_GIVEUP:
+                    log("SKIP", name, title[:50], f"- no video after {n} checks (not an edition)")
+                    fails.pop(iid, None)
+                else:
+                    if n == 1:
+                        log("no video yet", name, title[:50], "- will check again")
+                    st["seen"][name].remove(iid)
             except Exception as e:  # noqa: BLE001
                 log("FAILED", name, title[:50], str(e)[:200])
                 st["seen"][name].remove(iid)  # ננסה שוב בסבב הבא
