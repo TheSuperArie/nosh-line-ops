@@ -148,22 +148,72 @@ def cleanup():
                 pass
 
 
+def feed(url, p):
+    """מוריד בעצמו את קטעי ה-TS מהפלייליסט החי ומזרים אותם ל-ffmpeg
+    (ה-ffmpeg הסטטי בשרת נופל עם segfault כשהוא קורא HLS בעצמו)."""
+    seen, first, idle = [], True, 0
+    while p.poll() is None:
+        try:
+            pl = get(url)
+            if "#EXTM3U" not in pl:
+                raise RuntimeError("not a playlist: " + pl[:60].replace("\n", " "))
+            segs = [ln.strip() for ln in pl.splitlines() if ln.strip() and not ln.startswith("#")]
+            target = float((re.search(r"#EXT-X-TARGETDURATION:(\d+)", pl) or [0, "6"])[1])
+        except Exception as e:  # noqa: BLE001
+            log("playlist failed", str(e)[:100], force=False)
+            segs, target = [], 6.0
+        new = [x for x in segs if x not in seen]
+        if first:
+            new, first = new[-2:], False
+        for sname in new:
+            seen.append(sname)
+            u = sname if sname.startswith("http") else urllib.parse.urljoin(url, sname)
+            r = subprocess.run(["curl", "-sSL", "-m", "30", "-A", UA, u], capture_output=True)
+            if r.returncode or len(r.stdout) < 1000:
+                log("segment failed", sname[-40:], r.stderr.decode("utf-8", "replace")[:80], force=False)
+                continue
+            try:
+                p.stdin.write(r.stdout)
+                p.stdin.flush()
+            except (BrokenPipeError, OSError):
+                return
+        del seen[:-50]
+        idle = 0 if new else idle + 1
+        if idle > 20:  # השידור לא מתקדם (~2 דקות) - מתחילים מחדש
+            log("stream stalled - restarting")
+            return
+        time.sleep(max(2.0, target / 2))
+
+
 def record(url):
-    """ffmpeg רץ ברציפות; חוזר כשהוא נופל."""
-    p = subprocess.Popen([ffmpeg(), "-nostdin", "-loglevel", "error", "-user_agent", UA,
-                          "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10",
-                          "-i", url, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "24k",
+    """ffmpeg רץ ברציפות על הזרם מ-stdin; חוזר כשמשהו נופל."""
+    p = subprocess.Popen([ffmpeg(), "-hide_banner", "-loglevel", "error",
+                          "-f", "mpegts", "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "16000",
+                          "-c:a", "libmp3lame", "-b:a", "24k",
                           "-f", "segment", "-segment_time", str(CHUNK * 60), "-segment_atclocktime", "1",
                           "-reset_timestamps", "1", "-strftime", "1",
                           os.path.join(SEG, "%Y%m%d%H%M%S.mp3")],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                          env=dict(os.environ, TZ="Asia/Jerusalem"))  # שמות הקבצים בשעון ישראל
-    last_clean = 0
-    while p.poll() is None:
-        if time.time() - last_clean > 300:
-            last_clean = time.time()
+    stop = threading.Event()
+
+    def janitor():
+        while not stop.is_set():
             cleanup()
-        time.sleep(5)
+            stop.wait(300)
+    threading.Thread(target=janitor, daemon=True).start()
+    try:
+        feed(url, p)
+    finally:
+        stop.set()
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
     return p.returncode, (p.stderr.read() or b"").decode("utf-8", "replace")[-300:]
 
 
