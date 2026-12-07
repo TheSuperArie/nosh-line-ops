@@ -22,6 +22,9 @@ for u in [x for x in os.environ["URLS"].split(";;") if x]:
     print("PID", sorted(set(re.findall(r"programId[=\"':\s]+(\d+)", s, re.I)))[:10])
     print("AUD", sorted(set(re.findall(r"https?:[^\"'\s<>]+?\.(?:mp3|m4a|aac|m3u8)[^\"'\s<>]*", s.replace("\\/", "/"))))[:10])
     print("SRC", sorted(set(re.findall(r"(?:src|file|url|audio)[\"']?\s*[:=]\s*[\"']([^\"']{10,200})", s, re.I)))[:20])
+    for kw in ("streamgates", ".mp3", "ajax", "ZrqvnVq", "fetch("):
+        for m in list(re.finditer(re.escape(kw), s))[:3]:
+            print("KW", kw, re.sub(r"\s+", " ", s[max(0, m.start()-200):m.end()+200]))
     print("MP3", sorted(set(re.findall(r"https?://[^\"'\s<>]+?\.mp3[^\"'\s<>]*", s)))[:10])
     print("RSS", sorted(set(re.findall(r"[^\"'\s<>]*rss[^\"'\s<>]*", s, re.I)))[:10])
     for m in re.finditer(r"המלאה", s):
