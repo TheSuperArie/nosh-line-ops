@@ -9,6 +9,10 @@ for u in [x for x in os.environ["URLS"].split(";;") if x]:
     except Exception as e:
         print("ERR", e); continue
     print("LEN", len(s))
+    if "rss" in u.lower() and "<item>" not in s:
+        print("HEAD", re.sub(r"\s+", " ", s[:700]))
+        print("TAGS", sorted(set(re.findall(r"<([a-zA-Z:]+)[ >]", s)))[:40])
+        print("FULLCTX", [re.sub(r"\s+", " ", s[max(0, m.start()-300):m.end()+300]) for m in re.finditer("המלאה", s)][:2])
     if "rss" in u.lower():
         for it in re.findall(r"<item>(.*?)</item>", s, re.S)[:14]:
             g = lambda t: re.sub(r"\s+", " ", re.sub(r"^<!\[CDATA\[|\]\]>$", "", html.unescape((re.search(rf"<{t}>(.*?)</{t}>", it, re.S) or [0, ""])[1]).strip()))
