@@ -340,6 +340,51 @@ def publish(st, new_items):
     st["next"] = nxt
     return True
 
+# ---------- אתר נווה שלום: באנר "מבזקי אותנטי" (07/12) ----------
+# אחרי הסינון (פרסומות/כפילויות) שולחים לאתר רק את מזהי המבזקים; הפונקציה באתר מושכת את הטקסט בעצמה מאותנטי.
+SITE_PUSH = os.environ.get("NEWS_SITE_PUSH", "1" if "authenti" in SITE else "0") == "1"
+SITE_FN = [u for u in os.environ.get("NEWS_SITE_FN", "").split(",") if u] or [
+    "https://app-2a68be0f.base44.app/functions/ingestNewsFlash",
+    "https://app-2a68be0f.base44.app/api/apps/69519597f53c7bd92a68be0f/functions/ingestNewsFlash",
+    "https://app.base44.com/api/apps/69519597f53c7bd92a68be0f/functions/ingestNewsFlash",
+]
+_site = {"pending": [], "url": None}
+_site_lock = threading.Lock()
+
+def _site_post(url, ids):
+    req = urllib.request.Request(url, data=json.dumps({"ids": ids}).encode(),
+                                 headers={**UA, "Content-Type": "application/json", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        j = json.loads(r.read().decode("utf-8", "replace"))
+    if not isinstance(j, dict) or "saved" not in j:
+        raise ValueError(str(j)[:120])
+    return j
+
+def site_push(ids=()):
+    """נקרא אחרי כל סינון; מבזקים שלא נשלחו (תקלה) נשארים בתור ונשלחים בפעם הבאה."""
+    if not SITE_PUSH:
+        return
+    with _site_lock:
+        q = _site["pending"]
+        q.extend(str(i) for i in ids if i is not None and str(i) not in q)
+        del q[:-200]
+        if not q:
+            return
+        urls = ([_site["url"]] if _site["url"] else []) + [u for u in SITE_FN if u != _site["url"]]
+        batch = q[:50]
+        for u in urls:
+            try:
+                j = _site_post(u, batch)
+            except Exception as e:  # noqa
+                log("site push failed", u.split("/")[2], str(e)[:100])
+                continue
+            if _site["url"] != u:
+                log("site push url:", u)
+            _site["url"] = u
+            del q[:len(batch)]
+            log(f"site: sent {len(batch)}, saved {j.get('saved')}, skipped {j.get('skipped')}, deleted old {j.get('deleted_old')}")
+            return
+
 def sync(reason=""):
     if not shabbat_ok():
         return
@@ -355,6 +400,8 @@ def sync(reason=""):
         st["recent"] = [r for r in recent if r[1] and r[1] > cut][-400:] + [[i["txt"], i["ts"]] for i in new + dup]
         if dup:
             st["dupes"] = ((st.get("dupes") or []) + [d["id"] for d in dup])[-500:]
+        if new and SITE_PUSH:
+            threading.Thread(target=site_push, args=([i["id"] for i in new],), daemon=True).start()
         if not new:
             save(st)
             return
@@ -446,6 +493,8 @@ if __name__ == "__main__":
     while True:
         try:
             sync("poll")
+            if _site["pending"] and shabbat_ok():
+                site_push()
             repair()
             if time.time() - last_sweep > 600:
                 last_sweep = time.time()
