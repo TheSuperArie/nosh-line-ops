@@ -9,6 +9,12 @@ for u in [x for x in os.environ["URLS"].split(";;") if x]:
     except Exception as e:
         print("ERR", e); continue
     print("LEN", len(s))
+    if "rss" in u.lower():
+        for it in re.findall(r"<item>(.*?)</item>", s, re.S)[:14]:
+            g = lambda t: re.sub(r"\s+", " ", re.sub(r"^<!\[CDATA\[|\]\]>$", "", html.unescape((re.search(rf"<{t}>(.*?)</{t}>", it, re.S) or [0, ""])[1]).strip()))
+            enc = re.search(r'<enclosure[^>]*url="([^"]+)"', it)
+            print("ITEM", g("pubDate")[:16], "| T:", g("title")[:50], "| D:", g("description")[:90], "| full_in_desc:", "המלאה" in g("description"), "| enc:", bool(enc))
+        continue
     print("PID", sorted(set(re.findall(r"programId[=\"':\s]+(\d+)", s, re.I)))[:10])
     print("MP3", sorted(set(re.findall(r"https?://[^\"'\s<>]+?\.mp3[^\"'\s<>]*", s)))[:10])
     print("RSS", sorted(set(re.findall(r"[^\"'\s<>]*rss[^\"'\s<>]*", s, re.I)))[:10])
