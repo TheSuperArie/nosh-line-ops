@@ -12,3 +12,4 @@ stats_agent
 alon_agent
 news_blackcat_agent
 editions_agent
+knesset_live_agent
