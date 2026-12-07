@@ -1,0 +1,12 @@
+name: radio_src_test
+on:
+  repository_dispatch:
+    types: [radio_src_test]
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/radio_src_test.py
+        env:
+          NAMES: ${{ github.event.client_payload.names }}
