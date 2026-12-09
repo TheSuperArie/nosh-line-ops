@@ -1,0 +1,13 @@
+name: mp3probe
+on:
+  repository_dispatch:
+    types: [mp3probe]
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: python3 tools/mp3probe.py
+        env:
+          URLS: ${{ github.event.client_payload.urls }}
