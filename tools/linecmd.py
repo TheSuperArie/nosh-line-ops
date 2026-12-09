@@ -46,6 +46,46 @@ for c in os.environ.get("INSPECT", "").split(";"):
                 {"token": KEY, "what": f"ivr2:{cur}/ext.ini", "contents": "\n".join(lines)}).encode()), timeout=60)
             changed.append((cur, json.loads(r.read().decode()).get("responseStatus")))
         print("CAT nobeep playfile", seen, "changed", len(changed), changed)
+    elif c.startswith("logplay "):  # logplay /path - בכל שלוחות השמעת הקבצים: רישום כמה זמן שמעו כל קובץ (לוג חודשי בתיקיית Log)
+        SKIPD = {"Log", "Messages", "Points", "Star", "Trash", "AgentCode"}
+        ADD = ["log_playback_play_stop=yes", "log_playback_play_stop_month_save_root_log=yes"]
+        stack, changed, seen = [c[8:].strip().rstrip("/") or ""], [], 0
+        while stack:
+            cur = stack.pop()
+            d = call("GetIVR2Dir", path="ivr2:" + (cur or "/"))
+            for x in d.get("dirs") or []:
+                nm = x.get("name") or ""
+                if nm and nm not in SKIPD:
+                    stack.append(cur + "/" + nm)
+            if not any((x.get("name") or "") == "ext.ini" for x in d.get("ini") or []):
+                continue
+            ini = call("GetTextFile", what=f"ivr2:{cur or ''}/ext.ini").get("contents") or ""
+            if not re.search(r"(?m)^type=playfile\s*$", ini):
+                continue
+            seen += 1
+            if all(re.search(r"(?m)^" + re.escape(a) + r"\s*$", ini) for a in ADD):
+                continue
+            keys = {a.split("=")[0] for a in ADD}
+            lines = [ln for ln in ini.splitlines() if ln.split("=")[0] not in keys] + ADD
+            r = urllib.request.urlopen(urllib.request.Request(API + "UploadTextFile", data=urllib.parse.urlencode(
+                {"token": KEY, "what": f"ivr2:{cur}/ext.ini", "contents": "\n".join(lines)}).encode()), timeout=60)
+            changed.append((cur, json.loads(r.read().decode()).get("responseStatus")))
+        print("CAT logplay playfile", seen, "changed", len(changed), changed)
+    elif c.startswith("enc "):  # enc <pubkey-pem-base64>|path1,path2 - מוציא קבצים מוצפנים (המאגר ציבורי - בלי מספרי טלפון גלויים בלוג)
+        import base64, gzip, subprocess, tempfile
+        pub, _, paths = c[4:].partition("|")
+        blob = json.dumps({p: (call("GetTextFile", what=p).get("contents") or "") for p in paths.split(",") if p}, ensure_ascii=False)
+        with tempfile.TemporaryDirectory() as td:
+            open(td + "/pub.pem", "wb").write(base64.b64decode(pub))
+            open(td + "/d.gz", "wb").write(gzip.compress(blob.encode()))
+            key = os.urandom(32).hex()
+            open(td + "/k", "w").write(key)
+            subprocess.run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-salt", "-in", td + "/d.gz", "-out", td + "/d.enc", "-pass", "file:" + td + "/k"], check=True)
+            ek = subprocess.run(["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", td + "/pub.pem", "-pkeyopt", "rsa_padding_mode:oaep", "-in", td + "/k"], check=True, capture_output=True).stdout
+            out = base64.b64encode(ek).decode() + "." + base64.b64encode(open(td + "/d.enc", "rb").read()).decode()
+        print("CAT enc parts", (len(out) + 3999) // 4000)
+        for i in range(0, len(out), 4000):
+            print("ENC", i // 4000, out[i:i + 4000])
     elif c.startswith("keys "):  # keys path - שמות בכל רשימה בתשובת GetIVR2Dir
         d = call("GetIVR2Dir", path="ivr2:" + c[5:])
         print("CAT keys", c[5:], {k: [x.get("name") for x in v][:15] for k, v in d.items() if isinstance(v, list)})
