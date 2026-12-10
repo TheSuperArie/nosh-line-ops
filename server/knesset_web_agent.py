@@ -336,13 +336,16 @@ def report(url):
 def tunnel():
     while True:
         try:
-            p = subprocess.Popen([cloudflared(), "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:%d" % PORT],
+            cf = cloudflared()
+            log("cloudflared ready", os.path.getsize(cf) // 1048576, "MB")
+            p = subprocess.Popen([cf, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:%d" % PORT],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-            url, last = None, 0.0
-            holder = {"url": None}
+            url, last, started = None, 0.0, time.time()
+            holder = {"url": None, "tail": []}
 
             def reader():
                 for line in p.stderr:
+                    holder["tail"] = (holder["tail"] + [line.strip()[-160:]])[-4:]
                     m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
                     if m and not holder["url"]:
                         holder["url"] = m.group(0)
@@ -353,17 +356,32 @@ def tunnel():
                     log("tunnel up", url)
                     time.sleep(8)  # שהכתובת תתחיל לעבוד
                     last = 0.0
+                if not url and time.time() - started > 90:
+                    log("no tunnel url after 90s:", " | ".join(holder["tail"]))
+                    started = time.time() + 10 ** 9
                 if url and time.time() - last > 600:
                     last = time.time() if report(url) else time.time() - 540  # נכשל -> שוב בעוד דקה
                 time.sleep(5)
-            log("cloudflared exited", p.returncode)
+            log("cloudflared exited", p.returncode, "url", url, " | ".join(holder["tail"]))
         except Exception as e:  # noqa: BLE001
             log("tunnel error", str(e)[:150])
         time.sleep(20)
 
 
 if __name__ == "__main__":
-    log("knesset web agent started (port %d)" % PORT)
-    srv = Server(("127.0.0.1", PORT), Handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    tunnel()
+    import traceback
+    try:
+        srv = None
+        for port in range(PORT, PORT + 10):  # אם הפורט תפוס - הבא בתור
+            try:
+                srv = Server(("127.0.0.1", port), Handler)
+                PORT = port
+                break
+            except OSError as e:
+                log("port", port, "busy:", e)
+        log("knesset web agent started (port %d)" % PORT)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        tunnel()
+    except Exception:  # noqa: BLE001
+        log("FATAL", traceback.format_exc()[-600:])
+        raise
