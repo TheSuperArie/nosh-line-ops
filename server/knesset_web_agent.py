@@ -398,10 +398,10 @@ def tunnel():
         try:
             cf = cloudflared()
             log("cloudflared ready", os.path.getsize(cf) // 1048576, "MB")
-            p = subprocess.Popen([cf, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:%d" % PORT],
+            p = subprocess.Popen([cf, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://127.0.0.1:%d" % PORT],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
             CF_PID[0] = p.pid
-            url, last, started = None, 0.0, time.time()
+            url, last, started, last_chk, bad = None, 0.0, time.time(), time.time() + 30, 0
             holder = {"url": None, "tail": []}
 
             def reader():
@@ -422,6 +422,15 @@ def tunnel():
                 if not url and time.time() - started > 90:
                     log("no tunnel url after 90s:", " | ".join(holder["tail"]))
                     started = time.time() + 10 ** 9
+                if url and time.time() - last_chk > 60:  # בדיקה עצמית דרך האינטרנט - מנהרה תקועה מתחילים מחדש
+                    last_chk = time.time()
+                    ok = subprocess.run(["curl", "-s", "-m", "15", "-o", "/dev/null", "-w", "%{http_code}", url + "/status"],
+                                        capture_output=True, text=True).stdout.strip() == "200"
+                    bad = 0 if ok else bad + 1
+                    if bad >= 3:
+                        log("tunnel not answering 3 times - restarting cloudflared")
+                        p.kill()
+                        break
                 if url and time.time() - last > 600:
                     last = time.time() if report(url) else time.time() - 540  # נכשל -> שוב בעוד דקה
                 time.sleep(5)
