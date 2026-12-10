@@ -1,6 +1,6 @@
 """ערוץ הכנסת לאתר נווה שלום - דרך השרת (אורקל).
 מושך את שידור ה-HLS של ערוץ הכנסת ומגיש אותו בשתי צורות:
-  /live.mp3   - ערוץ שמע רציף (כמו רדיו), ffmpeg מקודד MP3
+  /live.aac   - ערוץ שמע רציף (כמו רדיו): ה-AAC המקורי של הערוץ מחולץ מקטעי ה-TS (בלי ffmpeg - חוסך זיכרון)
   /live.m3u8  - הווידאו: אותם קטעי TS של הערוץ, מוגשים מהשרת (/seg/N.ts)
 החוצה זה יוצא דרך מנהרת Cloudflare (cloudflared, כתובת https://xxx.trycloudflare.com - בלי לפתוח פורטים),
 והכתובת נשלחת לאתר (פונקציה knessetRelay) עם מפתח סודי מ-ivr2:/AgentCode/knesset_relay_key.txt.
@@ -98,18 +98,64 @@ def cloudflared():
                   "cloudflared-linux-" + ("arm64" if arm else "amd64"))
 
 
+# ---------------- חילוץ AAC מתוך MPEG-TS ----------------
+def demux_aac(d):
+    pmt_pid, audio_pid = -1, -1
+    out, pes = [], []
+
+    def flush():
+        if not pes:
+            return
+        b = b"".join(pes)
+        del pes[:]
+        if len(b) < 9 or b[0:3] != b"\x00\x00\x01":
+            return
+        out.append(b[9 + b[8]:])
+
+    for i in range(0, len(d) - 187, 188):
+        if d[i] != 0x47:
+            continue
+        pusi = d[i + 1] & 0x40
+        pid = ((d[i + 1] & 0x1f) << 8) | d[i + 2]
+        afc = (d[i + 3] >> 4) & 3
+        off = i + 4
+        if afc & 2:
+            off += 1 + d[i + 4]
+        if not (afc & 1) or off >= i + 188:
+            continue
+        pl = d[off:i + 188]
+        if pid == 0 and pusi and pmt_pid < 0:
+            sct = pl[1 + pl[0]:]
+            pmt_pid = ((sct[10] & 0x1f) << 8) | sct[11]
+        elif pid == pmt_pid and pusi and audio_pid < 0:
+            sct = pl[1 + pl[0]:]
+            sec_len = ((sct[1] & 0x0f) << 8) | sct[2]
+            pi_len = ((sct[10] & 0x0f) << 8) | sct[11]
+            j = 12 + pi_len
+            while j < 3 + sec_len - 4 and j + 4 < len(sct):
+                st, ep = sct[j], ((sct[j + 1] & 0x1f) << 8) | sct[j + 2]
+                il = ((sct[j + 3] & 0x0f) << 8) | sct[j + 4]
+                if st == 0x0f and audio_pid < 0:
+                    audio_pid = ep
+                j += 5 + il
+        elif pid == audio_pid:
+            if pusi:
+                flush()
+            pes.append(pl)
+    flush()
+    return b"".join(out)
+
+
 # ---------------- משיכת השידור ----------------
 class Live:
     def __init__(self):
         self.lock = threading.Condition()
-        self.segs = collections.deque(maxlen=8)  # (seq, dur, bytes)
+        self.segs = collections.deque(maxlen=6)  # (seq, dur, bytes)
         self.seq = 0
         self.last_req = 0.0
         self.running = False
-        self.mp3_back = collections.deque()  # התחלה מהירה למאזין חדש (~6 שניות)
-        self.mp3_back_len = 0
+        self.aac_back = b""
         self.listeners = set()
-        self.ff = None
 
     def touch(self):
         self.last_req = time.time()
@@ -118,41 +164,17 @@ class Live:
                 self.running = True
                 threading.Thread(target=self.pull, daemon=True).start()
 
-    # MP3: ffmpeg מקבל את קטעי ה-TS ומוציא MP3 רציף
-    def start_ff(self):
-        self.ff = subprocess.Popen([ffmpeg(), "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0",
-                                    "-vn", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "64k",
-                                    "-f", "mp3", "pipe:1"],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        threading.Thread(target=self.read_ff, args=(self.ff,), daemon=True).start()
-
-    def read_ff(self, p):
-        while True:
-            b = p.stdout.read1(8192) if hasattr(p.stdout, "read1") else p.stdout.read(8192)
-            if not b:
-                return
-            with self.lock:
-                self.mp3_back.append(b)
-                self.mp3_back_len += len(b)
-                while self.mp3_back_len > 48000 and len(self.mp3_back) > 1:
-                    self.mp3_back_len -= len(self.mp3_back.popleft())
-                for q in list(self.listeners):
-                    q.buf.append(b)
-                    if len(q.buf) > 400:  # מאזין תקוע - מנתקים
-                        self.listeners.discard(q)
-                self.lock.notify_all()
-
-    def stop_ff(self):
-        p, self.ff = self.ff, None
-        if p:
-            try:
-                p.stdin.close()
-            except OSError:
-                pass
-            try:
-                p.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                p.kill()
+    def push_audio(self, ts):
+        aac = demux_aac(ts)
+        if not aac:
+            return
+        with self.lock:
+            self.aac_back = aac  # מאזין חדש מתחיל מהקטע האחרון (מתחיל בגבול פריים)
+            for q in list(self.listeners):
+                q.buf.append(aac)
+                if len(q.buf) > 12:  # מאזין תקוע - מנתקים
+                    self.listeners.discard(q)
+            self.lock.notify_all()
 
     def pull(self):
         log("viewers arrived - pulling the Knesset stream")
@@ -190,13 +212,10 @@ class Live:
                         self.seq += 1
                         self.segs.append((self.seq, dur, data))
                         self.lock.notify_all()
-                    if self.ff is None or self.ff.poll() is not None:
-                        self.start_ff()
                     try:
-                        self.ff.stdin.write(data)
-                        self.ff.stdin.flush()
-                    except (BrokenPipeError, OSError):
-                        self.stop_ff()
+                        self.push_audio(data)
+                    except Exception as e:  # noqa: BLE001
+                        log("audio demux failed", str(e)[:100], force=False)
                 del seen[:-60]
                 idle = 0 if new else idle + 1
                 if idle > 20:
@@ -205,12 +224,10 @@ class Live:
                     src_i += 1
                 time.sleep(max(2.0, target / 2))
         finally:
-            self.stop_ff()
             with self.lock:
                 self.running = False
                 self.segs.clear()
-                self.mp3_back.clear()
-                self.mp3_back_len = 0
+                self.aac_back = b""
                 self.lock.notify_all()
             log("no viewers for 2 minutes - stopped pulling")
 
@@ -259,10 +276,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/status":
                 with LIVE.lock:
-                    body = {"ok": True, "running": LIVE.running, "segs": len(LIVE.segs), "mp3": len(LIVE.listeners)}
+                    body = {"ok": True, "running": LIVE.running, "segs": len(LIVE.segs), "listeners": len(LIVE.listeners)}
                 self.send(200, "application/json", json.dumps(body).encode())
-            elif path == "/live.mp3":
-                self.mp3()
+            elif path in ("/live.aac", "/live.mp3"):
+                self.audio()
             elif path == "/live.m3u8":
                 LIVE.touch()
                 segs = LIVE.wait_segs(3, 25)[-6:]
@@ -289,14 +306,15 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def mp3(self):
+    def audio(self):
         LIVE.touch()
         q = Listener()
         LIVE.wait_segs(1, 25)
         with LIVE.lock:
-            q.buf.extend(LIVE.mp3_back)
+            if LIVE.aac_back:
+                q.buf.append(LIVE.aac_back)
             LIVE.listeners.add(q)
-        self.head(200, "audio/mpeg", {"icy-name": "Knesset"})
+        self.head(200, "audio/aac", {"icy-name": "Knesset"})
         try:
             while True:
                 LIVE.touch()
