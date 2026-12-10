@@ -14,3 +14,4 @@ news_blackcat_agent
 editions_agent
 knesset_live_agent
 c14rec_agent
+knesset_web_agent
