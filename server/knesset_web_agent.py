@@ -340,6 +340,41 @@ class Server(ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
 
 
+# ---------------- מדידה (זיכרון / מנהרה) ----------------
+CF_PID = [0]
+
+
+def rss(pid):
+    try:
+        for ln in open("/proc/%s/status" % pid):
+            if ln.startswith("VmRSS"):
+                return int(ln.split()[1]) // 1024
+    except OSError:
+        return -1
+    return -1
+
+
+def cgroup_mem():
+    try:
+        cg = open("/proc/self/cgroup").read().strip().split("\n")[-1].split(":", 2)[2]
+        base = "/sys/fs/cgroup" + cg
+        cur = int(open(base + "/memory.current").read()) // 1048576
+        mx = open(base + "/memory.max").read().strip()
+        ev = open(base + "/memory.events").read().replace("\n", " ")
+        return "cgroup %sMB/%s %s" % (cur, mx if mx == "max" else str(int(mx) // 1048576) + "MB", ev)
+    except Exception as e:  # noqa: BLE001
+        return "cgroup ? " + str(e)[:60]
+
+
+def watchdog():
+    while True:
+        busy = LIVE.running or LIVE.listeners
+        log("mem: me %sMB cloudflared %sMB | %s | running=%s listeners=%d" % (
+            rss(os.getpid()), rss(CF_PID[0]) if CF_PID[0] else "-", cgroup_mem(), LIVE.running, len(LIVE.listeners)),
+            force=bool(busy))
+        time.sleep(15 if busy else 300)
+
+
 # ---------------- המנהרה + דיווח לאתר ----------------
 def report(url):
     key = relay_key()
@@ -365,12 +400,15 @@ def tunnel():
             log("cloudflared ready", os.path.getsize(cf) // 1048576, "MB")
             p = subprocess.Popen([cf, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:%d" % PORT],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            CF_PID[0] = p.pid
             url, last, started = None, 0.0, time.time()
             holder = {"url": None, "tail": []}
 
             def reader():
                 for line in p.stderr:
                     holder["tail"] = (holder["tail"] + [line.strip()[-160:]])[-4:]
+                    if (" ERR " in line or " WRN " in line) and holder["url"]:
+                        log("cloudflared:", line.strip()[-200:], force=False)
                     m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
                     if m and not holder["url"]:
                         holder["url"] = m.group(0)
@@ -406,6 +444,7 @@ if __name__ == "__main__":
                 log("port", port, "busy:", e)
         log("knesset web agent started (port %d)" % PORT)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=watchdog, daemon=True).start()
         tunnel()
     except Exception:  # noqa: BLE001
         log("FATAL", traceback.format_exc()[-600:])
