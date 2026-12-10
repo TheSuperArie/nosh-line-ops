@@ -5,7 +5,7 @@
 החוצה זה יוצא דרך מנהרת Cloudflare (cloudflared, כתובת https://xxx.trycloudflare.com - בלי לפתוח פורטים),
 והכתובת נשלחת לאתר (פונקציה knessetRelay) עם מפתח סודי מ-ivr2:/AgentCode/knesset_relay_key.txt.
 משיכת השידור רצה רק כשיש צופים (נעצרת 2 דקות אחרי הבקשה האחרונה). בשבת ובחג הסוכן נעצר (bootstrap)."""
-import collections, io, json, os, platform, re, stat, subprocess, tarfile, threading, time, urllib.parse, urllib.request
+import collections, json, os, platform, re, stat, subprocess, threading, time, urllib.parse, urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
@@ -67,17 +67,24 @@ def curl(url, timeout=30):
 
 
 def binary(name, url_for):
+    """מוריד ישר לקובץ (לא לזיכרון - לשירות יש מגבלת זיכרון)."""
     path = os.path.join(DIR, "bin", name)
     if not os.path.exists(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         arm = "aarch64" in platform.machine() or "arm" in platform.machine()
-        data = curl(url_for(arm), 600)
+        tmp = path + ".part"
+        r = subprocess.run(["curl", "-sSL", "-m", "900", "-o", tmp, url_for(arm)], capture_output=True)
+        if r.returncode:
+            raise RuntimeError("download %s failed: %s" % (name, r.stderr.decode("utf-8", "replace")[:150]))
         if name == "ffmpeg":
-            with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as tf:
-                m = next(x for x in tf.getmembers() if x.name.endswith("/ffmpeg"))
-                data = tf.extractfile(m).read()
-        open(path, "wb").write(data)
-        os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+            d = tmp + ".d"
+            os.makedirs(d, exist_ok=True)
+            subprocess.run(["tar", "-xJf", tmp, "-C", d, "--wildcards", "*/ffmpeg"], check=True)
+            found = [os.path.join(a, "ffmpeg") for a, _, fs in os.walk(d) if "ffmpeg" in fs][0]
+            os.replace(found, tmp)
+            subprocess.run(["rm", "-rf", d])
+        os.chmod(tmp, os.stat(tmp).st_mode | stat.S_IEXEC)
+        os.replace(tmp, path)
     return path
 
 
@@ -95,7 +102,7 @@ def cloudflared():
 class Live:
     def __init__(self):
         self.lock = threading.Condition()
-        self.segs = collections.deque(maxlen=10)  # (seq, dur, bytes)
+        self.segs = collections.deque(maxlen=8)  # (seq, dur, bytes)
         self.seq = 0
         self.last_req = 0.0
         self.running = False
