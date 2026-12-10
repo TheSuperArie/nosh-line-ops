@@ -31,6 +31,7 @@ SHOWS = [  # (שם, ימים, שעות, תיקייה, כמה לשמור)
     ("103b", (6, 0, 1, 2, 3), (16, 23), "/2/2", 20),  # שניים עד ארבע - רק מ-16:00 (הפריט מופיע בפיד לפני שהקובץ מוכן)
     ("seg", (6, 0, 1, 2, 3), (7, 23), "/2/2", 20),  # אראל סג"ל (ביקש 25/11)
     ("kan", (6, 0, 1, 2, 3), (10, 20), "/2/2", 20),
+    ("efr", (5, 6, 0), (0, 24), "/2/1/4", 2),  # הרב אפרים בן צבי (103, מוצ"ש 21-23) - ביקש ישראל מנדלסון 10/12
     ("babli", (6, 0, 1, 2, 3, 5), (12, 24), "/2/2", 20),  # מעייריב עם איצלה כץ (בבלי) - ביקש 01/12; עולה בערב ~20:00-22:30  # קלמן ליברמן א'-ד' (ביקש 26/11); ה' רק בשביל ההעלאה הראשונה
 ]
 
@@ -83,6 +84,9 @@ def rss(url, need_full):
 
 
 SEG_PAGE = "https://103fm.maariv.co.il/program/%D7%90%D7%A8%D7%90%D7%9C-%D7%A1%D7%92%D7%9C.aspx"
+
+
+EFR_PAGE = "https://103fm.maariv.co.il/program/%D7%94%D7%A8%D7%91-%D7%90%D7%A4%D7%A8%D7%99%D7%9D-%D7%91%D7%9F-%D7%A6%D7%91%D7%99.aspx"
 
 
 def site103(page):
@@ -152,10 +156,11 @@ SRC = {
     "103": lambda: rss("https://103fm.maariv.co.il/rss/mediarss.aspx?programId=262", True),
     "glz": lambda: rss(GLZ, False),
     "103b": lambda: rss("https://103fm.maariv.co.il/rss/mediarss.aspx?programId=627", True),
-    "seg": lambda: site103(SEG_PAGE),  # עד 07/12 מפיד Omny (SEG) - דילג על ימים, למשל 6/12
+    "seg": lambda: site103(SEG_PAGE),
+    "efr": lambda: site103(EFR_PAGE),  # עד 07/12 מפיד Omny (SEG) - דילג על ימים, למשל 6/12
     "kan": lambda: rss(KAN_KL, False),
 }
-FIRST_UPLOAD = {"seg", "kan", "babli"}  # בהפעלה הראשונה מעלים מיד את החדשה ביותר (ולא רק מהבאה)
+FIRST_UPLOAD = {"seg", "kan", "babli", "efr"}  # בהפעלה הראשונה מעלים מיד את החדשה ביותר (ולא רק מהבאה)
 ONCE_A_DAY = {"kan"}  # הפיד כבד (5MB) - אחרי שעלה הפרק של היום לא בודקים שוב עד מחר
 SEED_ONLY_DAYS = {"kan": (3,)}  # ביום ה' רק עד שההעלאה הראשונה הצליחה (אין שידור ביום ה')
 

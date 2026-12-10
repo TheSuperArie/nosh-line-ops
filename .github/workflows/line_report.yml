@@ -1,0 +1,28 @@
+name: line_report
+# דוח האזנה יומי לקו (מייל + תווית). לא מדפיס מספרים ללוג - המאגר ציבורי. לא רץ בשבת/יו"ט.
+on:
+  schedule:
+    - cron: "43 5 * * *"   # 07:43 בחורף (08:43 בקיץ)
+  repository_dispatch:
+    types: [line_report]
+concurrency: line_report
+jobs:
+  r:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q zmanim
+      - id: shabbat
+        run: python3 tools/shabbat_guard.py
+      - if: steps.shabbat.outputs.ok == 'true'
+        run: python3 tools/line_report.py
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          COLUMNS_CFG: ${{ secrets.COLUMNS_CFG }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GH_DISPATCH: ${{ secrets.GH_DISPATCH }}
+          DAYS: ${{ github.event.client_payload.days }}
