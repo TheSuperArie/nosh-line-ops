@@ -1,7 +1,7 @@
 """דוח האזנה יומי לקו נווה שלום -> מייל לאריה, עם תווית נפרדת בג'ימייל.
 המאגר ציבורי: לא מדפיסים מספרי טלפון או שמות ללוג - רק ספירות. התוכן יוצא רק במייל.
 מקורות (ימות): Log/LogFolderEnterExit-YYYY-MM.ymgr (זמן בכל שלוחה), Log/LogPlaybackPlayStop*.ymgr (זמן בכל קובץ, מ-10/12/2026).
-שמות: config/whitelist.json במאגר הפרטי nosh-phone-line (דרך GH_DISPATCH), אחרת 4 ספרות אחרונות.
+שמות: ivr2:/AgentCode/line_names.json (או whitelist.json במאגר הפרטי דרך GH_DISPATCH), אחרת 4 ספרות אחרונות.
 env: DAYS=yyyy-mm-dd,... (ברירת מחדל: אתמול; ביום ראשון גם שישי), TO (ברירת מחדל: המשתמש עצמו)."""
 import base64, collections, html, imaplib, json, os, re, smtplib, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta
@@ -38,6 +38,12 @@ def rows(t):
 
 
 def names():
+    try:  # קודם: ivr2:/AgentCode/line_names.json ({מספר: שם}) - נשמר מוצפן-בהעברה (linecmd dec)
+        m = json.loads(text("ivr2:/AgentCode/line_names.json") or "{}")
+        if m:
+            return m
+    except Exception as e:
+        print("names file:", type(e).__name__)
     tok = os.environ.get("GH_DISPATCH", "").strip()
     if not tok:
         return {}

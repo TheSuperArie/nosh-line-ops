@@ -86,6 +86,28 @@ for c in os.environ.get("INSPECT", "").split(";"):
         print("CAT enc parts", (len(out) + 3999) // 4000)
         for i in range(0, len(out), 4000):
             print("ENC", i // 4000, out[i:i + 4000])
+    elif c.startswith("keygen "):  # keygen path - מפתח RSA: הפרטי נשמר בימות (path), הציבורי מודפס (להצפנת נתונים שנשלחים לקו)
+        import base64, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072", "-out", td + "/p.pem"], check=True, capture_output=True)
+            pub = subprocess.run(["openssl", "pkey", "-in", td + "/p.pem", "-pubout"], check=True, capture_output=True).stdout
+            r = urllib.request.urlopen(urllib.request.Request(API + "UploadTextFile", data=urllib.parse.urlencode(
+                {"token": KEY, "what": c[7:].strip(), "contents": open(td + "/p.pem").read()}).encode()), timeout=60)
+        print("CAT keygen", json.loads(r.read().decode()).get("responseStatus"), "PUB", base64.b64encode(pub).decode())
+    elif c.startswith("dec "):  # dec keypath|target|<ek>.<data> - מפענח (מפתח פרטי מימות) ושומר בימות בלי להדפיס
+        import base64, gzip, subprocess, tempfile
+        kp, target, blob = c[4:].split("|", 2)
+        ek, ed = blob.strip().split(".")
+        with tempfile.TemporaryDirectory() as td:
+            open(td + "/p.pem", "w").write(call("GetTextFile", what=kp).get("contents") or "")
+            open(td + "/ek", "wb").write(base64.b64decode(ek))
+            open(td + "/d.enc", "wb").write(base64.b64decode(ed))
+            subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", td + "/p.pem", "-pkeyopt", "rsa_padding_mode:oaep", "-in", td + "/ek", "-out", td + "/k"], check=True)
+            subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-in", td + "/d.enc", "-out", td + "/d.gz", "-pass", "file:" + td + "/k"], check=True)
+            plain = gzip.decompress(open(td + "/d.gz", "rb").read()).decode()
+        r = urllib.request.urlopen(urllib.request.Request(API + "UploadTextFile", data=urllib.parse.urlencode(
+            {"token": KEY, "what": target, "contents": plain}).encode()), timeout=60)
+        print("CAT dec", target, json.loads(r.read().decode()).get("responseStatus"), "chars", len(plain))
     elif c.startswith("keys "):  # keys path - שמות בכל רשימה בתשובת GetIVR2Dir
         d = call("GetIVR2Dir", path="ivr2:" + c[5:])
         print("CAT keys", c[5:], {k: [x.get("name") for x in v][:15] for k, v in d.items() if isinstance(v, list)})
