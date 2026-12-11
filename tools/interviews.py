@@ -64,7 +64,9 @@ def candidates(today):
     out = []
     now = time.time()
     for ch, cname in CHANNELS.items():
-        for e in re.findall(r"<entry>(.*?)</entry>", rss(ch), re.S):
+        ents = re.findall(r"<entry>(.*?)</entry>", rss(ch), re.S)
+        print("RSS", cname, len(ents))
+        for e in ents:
             if "/shorts/" in e:
                 continue
             vid = re.search(r"<yt:videoId>(.*?)<", e).group(1)
@@ -99,7 +101,7 @@ def spoken(c):
 
 def main():
     now = datetime.now(IL)
-    today = now.date()
+    today = datetime.strptime(os.environ["DAY"], "%Y-%m-%d").date() if os.environ.get("DAY") else now.date()
     st = read_json(STATE, {})
     done = set(read_json(DONE, []))
     got = st.get(str(today), [])

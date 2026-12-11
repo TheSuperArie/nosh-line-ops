@@ -35,4 +35,5 @@ jobs:
           YM_TOKEN: ${{ secrets.YM_TOKEN }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
           DRY: ${{ github.event.client_payload.dry }}
+          DAY: ${{ github.event.client_payload.day }}
           PER_RUN: ${{ github.event.client_payload.per_run }}
