@@ -46,7 +46,7 @@ jobs:
       - name: התקנות
         if: steps.shabbat.outputs.ok == 'true'
         run: |
-          pip install -q "requests[socks]" trafilatura lxml weasyprint pypdf pyluach
+          pip install -q "requests[socks]" trafilatura lxml weasyprint pypdf pyluach pymupdf
           sudo apt-get install -y -qq fonts-culmus >/dev/null 2>&1 || echo "::warning::no culmus"
           fc-list | grep -ci culmus || true
       # השרת של קציר בישראל (ישראל היום / מקור ראשון חוסמים חו"ל) - רק פרוקסי מקומי 1055 יוצא דרכו

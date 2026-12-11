@@ -1337,6 +1337,23 @@ def probe(arg: str) -> None:
                 if len(txt) > 3:
                     print(f"  H<{t}> {txt[:140]}")
             continue
+        if url.startswith("PDF:"):  # אבחון: טקסט של PDF (עולם קטן) - איפה כל כותב ואיך הטקסט יוצא
+            import fitz  # pymupdf
+            r = requests.get(url[4:], timeout=120, headers={"User-Agent": "Mozilla/5.0"})
+            doc = fitz.open(stream=r.content, filetype="pdf")
+            print(f"\n===== PDF {url[4:]} st={r.status_code} pages={doc.page_count}")
+            want = [w for w in (rx or "").split("|") if w]
+            for i, pg in enumerate(doc):
+                t = pg.get_text()
+                flat = " ".join(t.split())
+                hit = [w for w in want if w in flat or w[::-1] in flat]
+                print(f"  PG{i+1:02d} {pg.rect.width:.0f}x{pg.rect.height:.0f} {'HIT ' + ','.join(hit) if hit else ''} | {flat[:110]}")
+                if hit:
+                    for b in pg.get_text("blocks"):
+                        tx = " ".join(b[4].split())
+                        if len(tx) > 2:
+                            print(f"     B[{b[0]:.0f},{b[1]:.0f},{b[2]:.0f},{b[3]:.0f}] {tx[:170]}")
+            continue
         if url.startswith("FB3D:"):  # אבחון: נתוני ספר דפדוף (3D FlipBook) בדף - בשביל עולם קטן
             st, page = fetch(url[5:], il=il)
             print(f"\n===== FB3D {url[5:]} st={st}")
