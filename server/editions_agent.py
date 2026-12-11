@@ -191,9 +191,13 @@ def latest13(query):
                  reverse=True)
     if not eps:
         return None
-    o = eps[0]
+    # (11/12) 13 מעדכנת לפעמים פרקים ישנים בקטלוג (תאריך יצירה חדש) - ביום ההשבעה עלו פרקים מאוקטובר-נובמבר.
+    # לכן כשיש תאריך בכותרת - הוא הקובע: הפרק עם התאריך החדש ביותר, וזמן הפרק = התאריך שבכותרת.
+    dated = [e for e in eps if date_of(e.get("name", ""))]
+    o = max(dated, key=lambda e: date_of(e.get("name", ""))) if dated else eps[0]
+    ts = date_of(o.get("name", "")) or max(o.get("createDate") or 0, o.get("startDate") or 0)
     eid = o.get("entryId") or next((m.get("externalId") for m in o.get("mediaFiles") or [] if m.get("externalId")), "")
-    return str(o["id"]), f"{names[i]} - {o.get('name', '')}", max(o.get("createDate") or 0, o.get("startDate") or 0), eid
+    return str(o["id"]), f"{names[i]} - {o.get('name', '')}", ts, eid
 
 
 def kapi(params):
