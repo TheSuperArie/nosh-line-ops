@@ -37,6 +37,7 @@ jobs:
           MATCH: ${{ github.event.client_payload.match }}
           LABEL: ${{ github.event.client_payload.label }}
           INTRO: ${{ github.event.client_payload.intro }}
+          TITLES: ${{ github.event.client_payload.titles }}
           PLF: ${{ github.event.client_payload.plf }}
           PL: ${{ github.event.client_payload.pl }}
           LAST: ${{ github.event.client_payload.last }}

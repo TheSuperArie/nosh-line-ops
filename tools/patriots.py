@@ -200,7 +200,18 @@ elif INTRO == "title":  # (03/12) ערוץ כנסת: הקריין אומר את 
         t = t.replace(a, b)
     t = re.sub(r"[^\w\s\-.,:?!'\"״׳()]", " ", t)
     intro = re.sub(r"\s+", " ", t.replace('"', " ").replace("״", " ")).strip(" -|")
+    try:  # (11/12) כותרת מותאמת לסרטון מסוים: TITLES = {"vid": "טקסט שהקריין אומר"}
+        intro = (json.loads(os.environ.get("TITLES") or "{}").get(vid) or intro).strip()
+    except ValueError:
+        pass
     print(f"::notice title={LABEL} intro::{intro[:100]}")
+# (11/12) הקלטה ארוכה (מעל 3 שעות, למשל ישיבת ההשבעה 5:20) - 16k במקום 24k, כדי שהקובץ לא יהיה גדול מדי לימות
+try:
+    _dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "/tmp/raw"],
+                                capture_output=True, text=True, timeout=60).stdout.strip() or 0)
+except Exception:  # noqa: BLE001
+    _dur = 0
+BR = "16k" if _dur > 3 * 3600 else "24k"
 if intro:  # קריין הקו (רמי) אומר את שם הפרשה, הפסקה קצרה, ואז הדרשה
     subprocess.run(["edge-tts", "--voice", os.environ.get("NEWS_VOICE", "he-IL-AvriNeural"), "--rate=+0%", "--text", intro + ".",
                     "--write-media", "/tmp/intro.mp3"], check=True, timeout=120)
@@ -208,9 +219,9 @@ if intro:  # קריין הקו (רמי) אומר את שם הפרשה, הפסק�
                     "-i", "/tmp/raw", "-filter_complex",
                     "[0:a]aresample=16000,aformat=channel_layouts=mono[a];[1:a]aformat=channel_layouts=mono[b];"
                     "[2:a]aresample=16000,aformat=channel_layouts=mono[c];[a][b][c]concat=n=3:v=0:a=1[o]",
-                    "-map", "[o]", "-ac", "1", "-ar", "16000", "-b:a", "24k", "/tmp/p.mp3"], check=True)
+                    "-map", "[o]", "-ac", "1", "-ar", "16000", "-b:a", BR, "/tmp/p.mp3"], check=True)
 else:
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/raw", "-vn", "-ac", "1", "-ar", "16000", "-b:a", "24k", "/tmp/p.mp3"], check=True)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/raw", "-vn", "-ac", "1", "-ar", "16000", "-b:a", BR, "/tmp/p.mp3"], check=True)
 if TEST:
     FOLDER = "/AgentCode"
 d = ym("GetIVR2Dir", path="ivr2:" + FOLDER)

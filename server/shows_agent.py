@@ -128,9 +128,9 @@ YTLINE = {
     "madridista": {"pl": "PLo-Wc_h-FeEtMHoS0v47l0Z1h-S6f0D-i", "match": "", "folder": "/8/9/3", "keep": 4,
                    "done": "ivr2:/AgentCode/madridista_done.json", "label": "PODCAST893", "name": "פודקאסט 8/9/3",
                    "hours": (0, 1), "daily": True},
-    # (03/12) ערוץ כנסת 99 -> שלוחה 4: רק קטעים מהמליאה, מהוועדות ומישיבות סיעה (בתיאור "🏛️ מתוך הדיון..."), ונאומי בכורה.
+    # (03/12) ערוץ כנסת 99 -> שלוחה 4 (מ-11/12: 4/1; 4/2 = קטעים מעניינים שמעלים ידנית): רק קטעים מהמליאה, מהוועדות ומישיבות סיעה (בתיאור "🏛️ מתוך הדיון..."), ונאומי בכורה.
     # לא: שידורים חיים מלאים (שעות), ולא קטעי אולפן ("📺 מתוך #תוכנית"). כל קטע נשאר שבוע (cleanup_agent), לפני כל קטע הכותרת שלו.
-    "knesset": {"ch": "UCpjNXONNE-JUz7QACB1Cgcw", "match": "", "folder": "/4", "keep": 400,
+    "knesset": {"ch": "UCpjNXONNE-JUz7QACB1Cgcw", "match": "", "folder": "/4/1", "keep": 400,
                 "done": "ivr2:/AgentCode/knesset_done.json", "label": "KNESSET4", "name": "ערוץ כנסת 4",
                 "skip": r"^\s*שידור חי", "need": r"🏛|מתוך הדיון|מתוך ישיבת|נאום הבכורה", "not": r"📺|באולפן",
                 "intro": "title", "max_new": 15},
