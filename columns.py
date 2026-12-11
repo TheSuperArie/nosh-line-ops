@@ -61,8 +61,11 @@ WRITERS = [
     ("אבישי גרינצייג", "בשבע", [("be7", "אבישי-גרינצייג")]),
     ("יאיר יעקבי", "בשבע - אתנחתא", [("be7", "יאיר-יעקבי")]),
     ("דביר שרייבר", "בשבע - אתנחתא", [("be7", "דביר-שרייבר")]),
+    ("ינון מגל", "עולם קטן", [("okn", None)]),
+    ("יותם זמרי", "עולם קטן", [("okn", None)]),
+    ("שלמה פילבר", "עולם קטן", [("okn", None)]),
 ]
-PAPER_ORDER = ["ישראל היום", "JNS", "מקור ראשון", "מעריב", "ידיעות אחרונות", "הארץ", "בשבע", "בשבע - אתנחתא"]
+PAPER_ORDER = ["ישראל היום", "JNS", "מקור ראשון", "מעריב", "ידיעות אחרונות", "הארץ", "בשבע", "בשבע - אתנחתא", "עולם קטן"]
 NEEDS_IL = ("ih", "mr")
 # טורי מגזין שעולים לאתר כבר ברביעי בערב - מחפשים מרביעי בצהריים
 EARLY = {"עירית לינור", "אראל סג״ל"}
@@ -310,6 +313,8 @@ def body_paragraphs(page: str, ld: dict) -> list:
 
 
 def get_article(url: str, il: bool = False) -> dict:
+    if "okn.co.il" in url and "#" in url:  # עולם קטן: טור מתוך ה-PDF של הגיליון
+        return okn_article(url)
     st, page = fetch(url, il=il)
     if st != 200:
         return {"url": url, "err": f"http {st}"}
@@ -430,10 +435,212 @@ def haaretz_links(name: str) -> list:
     return res[:4]
 
 
+# ---------- עולם קטן (sheets.okn.co.il): הגיליון השבועי כ-PDF, הטורים נחתכים מתוכו ----------
+OKN_HOME = "https://sheets.okn.co.il/"
+_okn = {}
+
+
+def _okn_bytes(url: str) -> bytes:
+    try:
+        r = requests.get(url, headers=UA, timeout=120)
+        r.raise_for_status()
+    except Exception as e:  # noqa: BLE001
+        print("okn direct failed:", e, "- trying IL", flush=True)
+        r = requests.get(url, headers=UA, timeout=180, proxies={"http": IL_PROXY, "https": IL_PROXY})
+        r.raise_for_status()
+    return r.content
+
+
+def okn_issue(fri: date):
+    """(pdf_url, כותרת הגיליון) של הגיליון של השבוע, או None."""
+    if fri in _okn:
+        return _okn[fri]
+    _okn[fri] = None
+    try:
+        home = _okn_bytes(OKN_HOME).decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001
+        print("::warning title=OKN::home", e, flush=True)
+        return None
+    best = None
+    for u in set(re.findall(r'href="(https://sheets\.okn\.co\.il/sheets/[^"]+)"', home)):
+        m = re.search(r"גיליון-(\d+)", requests.utils.unquote(u))
+        if m and (not best or int(m.group(1)) > best[0]):
+            best = (int(m.group(1)), u)
+    if not best:
+        return None
+    parsha, _ = parsha_and_date(fri)
+    slug = requests.utils.unquote(best[1])
+    if parsha and parsha.split()[0].split("-")[0] not in slug:
+        print(f"::notice title=OKN::latest issue {slug} is not פרשת {parsha} yet", flush=True)
+        return None
+    page = _okn_bytes(best[1]).decode("utf-8", "replace")
+    for b in re.findall(r"FB3D_CLIENT_DATA[^']{0,60}'([A-Za-z0-9+/=]+)'", page):
+        try:
+            data = json.loads(base64.b64decode(b))
+        except Exception:  # noqa: BLE001
+            continue
+        for post in (data.get("posts") or {}).values():
+            pdf = ((post or {}).get("data") or {}).get("guid", "")
+            if pdf.lower().endswith(".pdf"):
+                _okn[fri] = (pdf, html.unescape(post.get("title", "")))
+                return _okn[fri]
+    return None
+
+
+def _okn_doc(pdf: str):
+    import fitz  # pymupdf
+    key = "doc:" + pdf
+    if key not in _okn:
+        _okn[key] = fitz.open(stream=_okn_bytes(pdf), filetype="pdf")
+    return _okn[key]
+
+
+def okn_article(url: str) -> dict:
+    pdf, _, name = url.partition("#")
+    name = requests.utils.unquote(name)
+    try:
+        ex = okn_extract(_okn_doc(pdf), name)
+    except Exception as e:  # noqa: BLE001
+        return {"url": url, "err": f"okn {type(e).__name__}: {e}"}
+    if not ex:
+        return {"url": url, "err": "okn: writer not in issue"}
+    paras = okn_paragraphs(ex)
+    m = re.search(r"/uploads/(\d{4})/(\d{2})/", pdf)
+    return {"url": url, "title": " ".join(ex["title"].split()), "sub": " ".join(ex["sub"].split()),
+            "date": _okn.get("date:" + pdf, ""), "author": name, "free": True, "paras": paras}
+
+
+def okn_find(name: str, since: datetime):
+    fri = (since + timedelta(days=1)).date()
+    iss = okn_issue(fri)
+    if not iss:
+        return None
+    _okn["date:" + iss[0]] = datetime.combine(fri, datetime.min.time(), IL_TZ).replace(hour=6).isoformat()
+    a = okn_article(iss[0] + "#" + quote(name))
+    if a.get("err"):
+        print(f"::notice title=OKN {name}::{a['err']}", flush=True)
+        return None
+    return a
+
+
+OKN_BODY = "FrankRuhl"
+def _okn_norm(s): return re.sub(r"[\s׳״'\"]", "", s).replace("י", "")
+def okn_find_writer(doc, name):
+    for i, pg in enumerate(doc):
+        for b in pg.get_text("dict")["blocks"]:
+            for l in b.get("lines", []):
+                t = "".join(s["text"] for s in l["spans"]).strip()
+                sz = max(s["size"] for s in l["spans"])
+                if 20 < sz < 30 and l["bbox"][1] < 130 and _okn_norm(name) in _okn_norm(t) and len(t) < len(name) + 12:
+                    return i, l["bbox"]
+    return None, None
+def okn_is_tag(l):
+    t = "".join(s["text"] for s in l["spans"]).strip()
+    return l["bbox"][1] < 130 and any(20 < s["size"] < 30 and s["color"] == 0xffffff for s in l["spans"]) and 2 < len(t) < 30
+def okn_line_text(l, words):
+    st = "".join(s["text"] for s in l["spans"])
+    if not re.search(r"\d|(^|\s)[-–](\s|$)|^\s*[.,:;!?]", st):  # בלי מספרים - טקסט הקטע עצמו (סדר לוגי נכון, גרשיים במקום)
+        return st
+    x0, y0, x1, y1 = l["bbox"]
+    ws = [w for w in words if x0 - 1 <= (w[0] + w[2]) / 2 <= x1 + 1 and y0 - 1 <= (w[1] + w[3]) / 2 <= y1 + 1]
+    if not ws:
+        return "".join(s["text"] for s in l["spans"])
+    toks = [w[4] for w in sorted(ws, key=lambda w: -w[2])]  # עברית: מימין לשמאל לפי מיקום (מספרים נשארים שלמים)
+    out = ""
+    for t in toks:
+        if out and (re.fullmatch(r"[,.:;!?)\]]+", t) or (t in ("'", "׳") and re.search(r"(^|\s)\S{1,2}$", out))):
+            out += t
+        elif out.endswith(("(", "[")):
+            out += t
+        else:
+            out = (out + " " + t) if out else t
+    out = re.sub(r'(^|\s)"\s(?=\S)', r'\1"', out) if out.count(' " ') % 2 == 0 else out
+    return out
+def okn_extract(doc, name):
+    pi, tb = okn_find_writer(doc, name)
+    if pi is None: return None
+    pg = doc[pi]; W = pg.rect.width
+    halves = [(0, W)] if W < 1000 else [(W/2, W), (0, W/2)]
+    tag_half = 0 if (tb[0] + tb[2]) / 2 > W/2 or W < 1000 else 1
+    lines = [l for b in pg.get_text("dict")["blocks"] for l in b.get("lines", [])]
+    words = pg.get_text("words")
+    hx0, hx1 = halves[tag_half]
+    title = " ".join("".join(s["text"] for s in l["spans"]).strip() for l in sorted([l for l in lines if hx0 - 2 <= (l["bbox"][0] + l["bbox"][2]) / 2 <= hx1 + 2 or W >= 1000 and len(halves) == 2 and False], key=lambda l: (l["bbox"][1], -l["bbox"][2]))
+                     if max(s["size"] for s in l["spans"]) > 40)
+    sub = " ".join("".join(s["text"] for s in l["spans"]).strip() for l in lines
+                   if hx0 - 2 <= (l["bbox"][0] + l["bbox"][2]) / 2 <= hx1 + 2 and any(abs(s["size"]-18) < 1.5 and "FrankRe" in s["font"] and s["color"] == 0 for s in l["spans"]))
+    out_lines = []
+    order = [tag_half] + [h for h in range(len(halves)) if h != tag_half]
+    for hi in order:
+        x0, x1 = halves[hi]
+        hl = [l for l in lines if x0 - 2 <= (l["bbox"][0]+l["bbox"][2])/2 <= x1 + 2]
+        if hi != tag_half:
+            if any(okn_is_tag(l) for l in hl): continue
+            nb = sum(len(s["text"]) for l in hl for s in l["spans"] if OKN_BODY in s["font"])
+            if nb < 800: continue
+        for l in hl:
+            fonts = [s for s in l["spans"] if s["text"].strip()]
+            if not fonts: continue
+            body = sum(len(s["text"]) for s in fonts if OKN_BODY in s["font"] and 10 <= s["size"] <= 12)
+            bold = sum(len(s["text"]) for s in fonts if "South-Bold" in s["font"] and 11 <= s["size"] <= 13)
+            head = all(s["font"] in ("South",) and 18 <= s["size"] <= 22 for s in fonts)
+            if body + bold >= 0.5 * sum(len(s["text"]) for s in fonts) and body > 0 or head or (bold and not body):
+                out_lines.append((hi, l, "h" if head else ("b" if bold and not body else "p")))
+    # columns per half: cluster by right edge
+    res = []
+    for hi in order:
+        L = [(l, k) for h, l, k in out_lines if h == hi]
+        if not L: continue
+        rights = sorted({round(l["bbox"][2]) for l, k in L if k == "p"}, reverse=True)
+        cols = []
+        for r in rights:
+            if not cols or cols[-1][-1] - r > 30: cols.append([r])
+            else: cols[-1].append(r)
+        cr = [max(c) for c in cols]
+        def colof(l):
+            x = l["bbox"][2]
+            return min(range(len(cr)), key=lambda i: abs(cr[i] - x) if x <= cr[i] + 8 else 1e9)
+        for ci in range(len(cr)):
+            CL = sorted([(l, k) for l, k in L if colof(l) == ci], key=lambda t: t[0]["bbox"][1])
+            left = min((l["bbox"][0] for l, k in CL if k == "p"), default=0)
+            groups = []
+            for l, k in CL:  # קטעים באותו גובה = שורה אחת (למשל פתיח מודגש של סעיף)
+                if groups and abs(groups[-1][0][0]["bbox"][1] - l["bbox"][1]) < 2.5 and k != "h" and groups[-1][0][1] != "h":
+                    groups[-1].append((l, k))
+                else:
+                    groups.append([(l, k)])
+            for g in groups:
+                g.sort(key=lambda t: -t[0]["bbox"][2])
+                t = " ".join(okn_line_text(l, words).strip() for l, k in g)
+                bb = (min(l["bbox"][0] for l, k in g), min(l["bbox"][1] for l, k in g), max(l["bbox"][2] for l, k in g), max(l["bbox"][3] for l, k in g))
+                res.append((g[0][1] if len(g) == 1 else "p", t, bb, cr[ci], left))
+    return {"page": pi, "title": title, "sub": sub, "lines": res}
+def okn_paragraphs(ex):
+    paras, cur = [], ""
+    for k, t, bb, right, left in ex["lines"]:
+        t = " ".join(t.split())
+        if k == "h":
+            if cur: paras.append(cur); cur = ""
+            paras.append("§§" + t); continue
+        indent = right - bb[2] > 6
+        if indent and cur: paras.append(cur); cur = ""
+        if cur.endswith("־") or cur.endswith("-"): cur += t
+        else: cur = (cur + " " + t).strip()
+        if bb[0] - left > 12 and re.search(r"[.!?:\"”׳']$", t):  # short last line
+            paras.append(cur); cur = ""
+    if cur: paras.append(cur)
+    return paras
+
+
 def find_columns(name: str, sources: list, since: datetime, until: datetime | None = None) -> list:
     """כל הטורים של הכותב מאז תחילת החלון (החדש ראשון)."""
     found = []
     for src, arg in sources:
+        if src == "okn":
+            a = okn_find(name, since)
+            if a:
+                found.append(a)
+            continue
         if src == "ynet":
             for a in ynet_items(since):
                 d = parse_date(a["date"])
@@ -1075,6 +1282,9 @@ def apply_fixes(paras: list, fixes: list, ref: str, has_ab: bool, reliable: bool
 
 def review(a: dict, wk: dict, fresh: bool = False) -> dict:
     """בודק טור אחד מול האתר ומתקן במקום (a['paras']). מחזיר רשומת דוח."""
+    if "okn.co.il" in a.get("url", ""):  # מתוך PDF - אין אתר להשוות אליו
+        a["h"] = hashlib.sha1("\n".join(a["paras"]).encode()).hexdigest()[:12]
+        return {"writer": a["writer"], "done": [], "notes": [], "ai": False, "cov": None}
     page = a.get("page_has") or ""
     if not page:
         _, page = fetch(a["url"], il=any(s[0] in NEEDS_IL for w in WRITERS if w[0] == a["writer"] for s in w[2]))
