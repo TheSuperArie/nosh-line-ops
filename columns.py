@@ -715,7 +715,14 @@ def do_scan(arg: str) -> None:
     wk["missing"] = missing + paid
     wk.setdefault("checks", []).append(f"{now:%a %H:%M} missing={len(missing)}")
     hour = "test" if test else arg
-    if missing and hour not in ("10", "test", "force"):
+    # שבוע "מוקדם" (columns_rush.txt מכיל את תאריך שישי): כבר הסריקה של 7:00 שולחת עם מה שיש
+    try:
+        rush = week in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "columns_rush.txt"), encoding="utf-8").read()
+    except OSError:
+        rush = False
+    if rush and hour == "7":
+        print(f"::notice title=SCAN 7::rush week {week} - sending now with what exists", flush=True)
+    if missing and hour not in ("10", "test", "force") and not (rush and hour == "7"):
         print(f"::notice title=SCAN {hour}::missing {len(missing)}: {', '.join(missing)} - waiting", flush=True)
         save_state(state)
         return
