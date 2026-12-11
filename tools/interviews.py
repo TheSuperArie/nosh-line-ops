@@ -16,7 +16,7 @@ PER_RUN = int(os.environ.get("PER_RUN") or 2)
 DAY_MAX = int(os.environ.get("DAY_MAX") or 6)
 KEEP = os.environ.get("KEEP") or "18"  # 3 ימים של 6
 DRY = os.environ.get("DRY") == "1"
-MIN_SEC, MAX_SEC = 4 * 60, 150 * 60
+MIN_SEC, MAX_SEC = 4 * 60, 90 * 60
 
 CHANNELS = {  # מזהה ערוץ -> איך הקריין קורא לו
     "UCKEImtWikw9usC1pl_9m1nQ": "ערוץ 14",
