@@ -507,7 +507,8 @@ def okn_article(url: str) -> dict:
     paras = okn_paragraphs(ex)
     m = re.search(r"/uploads/(\d{4})/(\d{2})/", pdf)
     return {"url": url, "title": " ".join(ex["title"].split()), "sub": " ".join(ex["sub"].split()),
-            "date": _okn.get("date:" + pdf, ""), "author": name, "free": True, "paras": paras}
+            "date": _okn.get("date:" + pdf) or datetime.combine(week_friday(datetime.now(IL_TZ)), datetime.min.time(), IL_TZ).replace(hour=6).isoformat(),
+            "author": name, "free": True, "paras": paras}
 
 
 def okn_find(name: str, since: datetime):
