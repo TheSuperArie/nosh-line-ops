@@ -1337,6 +1337,15 @@ def probe(arg: str) -> None:
                 if len(txt) > 3:
                     print(f"  H<{t}> {txt[:140]}")
             continue
+        if url.startswith("FB3D:"):  # אבחון: נתוני ספר דפדוף (3D FlipBook) בדף - בשביל עולם קטן
+            st, page = fetch(url[5:], il=il)
+            print(f"\n===== FB3D {url[5:]} st={st}")
+            for b in re.findall(r"FB3D_CLIENT_DATA[^']{0,60}'([A-Za-z0-9+/=]+)'", page):
+                try:
+                    print("  DATA:", base64.b64decode(b).decode("utf-8", "replace")[:6000])
+                except Exception as e:  # noqa: BLE001
+                    print("  b64 err", e)
+            continue
         if url.startswith("AB:"):  # אבחון מיזוג: כל משפט ב-articleBody ואיפה נמצא
             st, page = fetch(url[3:], il=il)
             ab = ld_article(page).get("articleBody") or ""
