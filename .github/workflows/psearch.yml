@@ -34,3 +34,7 @@ jobs:
           SRC: ${{ github.event.client_payload.src }}
           TEXT: ${{ github.event.client_payload.text }}
           OUT: ${{ github.event.client_payload.out }}
+      - if: failure()
+        run: MODE=fail python3 tools/psearch.py
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
