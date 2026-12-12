@@ -99,7 +99,11 @@ def transcribe(path):
     return ""
 
 
-if TEXT:
+if TEXT.startswith("say:"):  # בדיקת תמלול: הקריין אומר את הטקסט, ואז מתמללים אותו
+    say(TEXT[4:], "/tmp/q.mp3")
+    q = transcribe("/tmp/q.mp3")
+    note("PSEARCH test stt", f"{TEXT[4:]} -> {q}")
+elif TEXT:
     q = TEXT
     note("PSEARCH test", f"{MODE}: {q}")
 else:
