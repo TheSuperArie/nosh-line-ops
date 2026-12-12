@@ -1042,30 +1042,61 @@ article { break-before: auto; margin-top: 7mm; border-top: 1.2pt solid #333; pad
 """
 
 
-def build_html(arts: list, fmt: str, title: str, hdate: str, fri: date, pad: int = 0) -> str:
+# 12/12: תוכן העניינים חייב להיכנס בעמוד השער. אם לא נכנס - מקטינים בהדרגה (גופן, רווחים, קיצור כותרות ארוכות)
+TOC_LEVELS = [  # (גודל גופן בתוכן, מקסימום תווים בכותרת, דחיסת השער)
+    (None, 0, 0), (8.2, 70, 0), (7.8, 58, 1), (7.4, 48, 1), (7.0, 40, 2), (6.6, 34, 2), (6.2, 28, 2)]
+
+
+def _short(t: str, n: int) -> str:
+    if not n or len(t) <= n:
+        return t
+    cut = t[:n].rsplit(" ", 1)[0]
+    return cut.rstrip(" -–:,") + "…"
+
+
+def build_html(arts: list, fmt: str, title: str, hdate: str, fri: date, pad: int = 0, lvl: int = 0,
+               cover_only: bool = False) -> str:
     head_title = f"טורי סוף השבוע · {title}" if title else "טורי סוף השבוע"
     css = CSS_COMMON + (CSS_A5 if fmt == "A5" else CSS_A4).replace("TITLE", head_title.replace('"', ""))
+    fs, maxc, dense = TOC_LEVELS[min(lvl, len(TOC_LEVELS) - 1)]
+    if fs:
+        css += f".toc {{ font-size: {fs}pt; line-height: 1.25; }} .toc a {{ margin: 0.1mm 0; }} .toc .paper {{ margin: 1mm 0 0.3mm; }}"
+    if dense >= 1:
+        css += ".cover .frame { padding: 4mm 4mm; } .cover h1 { font-size: 20pt; margin: 1mm 0 0; } .cover .parsha { font-size: 13pt; margin: 0 0 1mm; } .toc { margin-top: 3mm; }"
+    if dense >= 2:
+        css += ".cover .frame { padding: 3mm 3mm; border-width: 2pt; } .cover .top { font-size: 9pt; } .cover h1 { font-size: 17pt; } .cover .dates { font-size: 9pt; } .toc { margin-top: 2mm; }"
     toc, by = [], {}
     for a in arts:
         by.setdefault(a["paper"], []).append(a)
     for paper in sorted(by, key=lambda p: PAPER_ORDER.index(p) if p in PAPER_ORDER else 99):
         toc.append(f'<div class="paper">{esc(paper)}</div>')
         for a in by[paper]:
-            toc.append(f'<a href="#{a["id"]}"><span class="w">{esc(a["writer"])}</span> – {esc(a["title"])} </a>')
+            toc.append(f'<a href="#{a["id"]}"><span class="w">{esc(a["writer"])}</span> – {esc(_short(a["title"], maxc))} </a>')
     cover = (f'<section class="cover"><div class="frame"><div class="top">בס"ד</div>'
              f'<h1>טורי סוף השבוע</h1><div class="parsha">{esc(title)}</div>'
              f'<div class="dates">{esc(hdate)} · {fri:%d.%m.%Y}</div>'
              f'<div class="toc">{"".join(toc)}</div></div></section>')
     body = []
-    for a in arts:
+    for a in ([] if cover_only else arts):
         paras = "".join(f'<h4 class="mid">{esc(p[2:])}</h4>' if p.startswith("§§") else f"<p>{esc(p)}</p>" for p in a["paras"])
         body.append(f'<article id="{a["id"]}"><div class="hdr"><div class="kicker">{esc(a["paper"])}</div><h2>{esc(a["title"])}</h2>'
                     + (f'<div class="sub">{esc(a["sub"])}</div>' if a.get("sub") else "")
                     + f'<div class="byline"><b>{esc(a["writer"])}</b> · {fmt_date(a.get("date", ""))}</div></div>'
                     f'<div class="body">{paras}</div><div class="end">❖</div></article>')
     blanks = '<div class="blank"></div>' * pad
-    back = '<section class="back">שבת שלום ומבורך</section>' if fmt == "A5" else ""
+    back = '<section class="back">שבת שלום ומבורך</section>' if fmt == "A5" and not cover_only else ""
     return f'<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><style>{css}</style></head><body>{cover}{"".join(body)}{blanks}{back}</body></html>'
+
+
+def toc_level(arts: list, fmt: str, title: str, hdate: str, fri: date) -> int:
+    """הרמה הראשונה שבה השער + תוכן העניינים נכנסים בעמוד אחד."""
+    from weasyprint import HTML
+    for i in range(len(TOC_LEVELS)):
+        if len(HTML(string=build_html(arts, fmt, title, hdate, fri, lvl=i, cover_only=True)).render().pages) <= 1:
+            if i:
+                print(f"::notice title=TOC::{fmt} level {i} ({len(arts)} columns)", flush=True)
+            return i
+    return len(TOC_LEVELS) - 1
 
 
 def impose_booklet(src: str, dst: str) -> int:
@@ -1493,11 +1524,12 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     os.makedirs("out", exist_ok=True)
     name = f"טורי סוף השבוע {title} {fmt}".strip().replace("  ", " ")
     final = f"out/{name}.pdf"
+    lvl = toc_level(arts, fmt, title, hdate, fri)
     if fmt == "A5":
-        doc = HTML(string=build_html(arts, "A5", title, hdate, fri)).render()
+        doc = HTML(string=build_html(arts, "A5", title, hdate, fri, lvl=lvl)).render()
         n = len(doc.pages)
         pad = (-n) % 4
-        doc = HTML(string=build_html(arts, "A5", title, hdate, fri, pad)).render() if pad else doc
+        doc = HTML(string=build_html(arts, "A5", title, hdate, fri, pad, lvl=lvl)).render() if pad else doc
         doc.write_pdf("out/a5_pages.pdf")
         sheets = impose_booklet("out/a5_pages.pdf", final)
         how = (f"<p>📖 <b>חוברת A5</b>: {len(doc.pages)} עמודים על {sheets} דפי A4.</p>"
@@ -1505,13 +1537,13 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
                "מניחים את כל הדפים יחד, מקפלים באמצע ומהדקים בקיפול.</p>")
     else:
         try:
-            doc = HTML(string=build_html(arts, "A4", title, hdate, fri)).render()
+            doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl)).render()
         except Exception as e:  # noqa: BLE001  באג בפריסת טורים - כל כתבה לחוד, ואם עדיין נכשל: טור אחד
             print(f"::warning title=A4 columns::{type(e).__name__} - retry", flush=True)
             try:
-                doc = HTML(string=build_html(arts, "A4", title, hdate, fri).replace(".body { column-count: 2;", ".body { column-count: 2; column-fill: auto;")).render()
+                doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl).replace(".body { column-count: 2;", ".body { column-count: 2; column-fill: auto;")).render()
             except Exception:  # noqa: BLE001
-                doc = HTML(string=build_html(arts, "A4", title, hdate, fri).replace("column-count: 2", "column-count: 1")).render()
+                doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl).replace("column-count: 2", "column-count: 1")).render()
         doc.write_pdf(final)
         how = (f"<p>📄 <b>A4 בשני טורים</b>: {len(doc.pages)} עמודים ממוספרים.</p>"
                "<p><b>איך מדפיסים:</b> הדפסה <b>דו-צדדית</b> (היפוך בצד הארוך), בגודל אמיתי (100%).</p>")
