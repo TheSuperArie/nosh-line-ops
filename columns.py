@@ -633,9 +633,32 @@ def okn_paragraphs(ex):
     return paras
 
 
+_rejected = []  # מה שנמצא בחלון אבל לא נכתב לסוף השבוע (ללוג ולמייל)
+INTERVIEW = re.compile(r"ב?רי?איון|מתראיי?ן|שיחה עם")
+
+
+def weekend_ok(src: str, a: dict, fri: date | None) -> bool:
+    """רק מה שנכתב לסוף השבוע (12/12): ישראל היום = המגזין ("השבוע"); מעריב / מקור ראשון / ידיעות = עיתון יום שישי
+    (מה שעלה ביום חמישי הוא טור של העיתון היומי). בשבע ועולם קטן הם שבועונים - הכול נחשב."""
+    if src == "ih":
+        return "/magazine/" in a.get("url", "")
+    if src in ("maariv", "mr", "ynet") and fri:
+        d = parse_date(a.get("date", ""))
+        return not d or d.date() == fri
+    return True
+
+
+def main_pick(arts: list) -> dict:
+    """הטור העיקרי של הכותב בסוף השבוע: קודם טור (לא ריאיון / ידיעה קצרה), ואז הארוך."""
+    def words(a): return sum(len(p.split()) for p in a["paras"])
+    def is_col(a): return not INTERVIEW.search((a.get("title", "") + " " + a.get("sub", ""))[:400]) and words(a) >= 400
+    return max(arts, key=lambda a: (is_col(a), words(a)))
+
+
 def find_columns(name: str, sources: list, since: datetime, until: datetime | None = None) -> list:
-    """כל הטורים של הכותב מאז תחילת החלון (החדש ראשון)."""
+    """כל הטורים של הכותב מאז תחילת החלון (החדש ראשון) - רק כאלה שנכתבו לסוף השבוע."""
     found = []
+    fri = until.date() if until else None
     for src, arg in sources:
         if src == "okn":
             a = okn_find(name, since)
@@ -646,7 +669,10 @@ def find_columns(name: str, sources: list, since: datetime, until: datetime | No
             for a in ynet_items(since):
                 d = parse_date(a["date"])
                 if name_match(name, a) and (not d or (d >= since and (not until or d <= until))):
-                    found.append(a)
+                    if weekend_ok(src, a, fri):
+                        found.append(a)
+                    else:
+                        _rejected.append((name, a))
             continue
         cands = [(u, False) for u in haaretz_links(name)] if src == "haaretz" else links_for(src, arg)
         seen, old_streak = set(), 0
@@ -667,6 +693,9 @@ def find_columns(name: str, sources: list, since: datetime, until: datetime | No
             if d and until and d > until:
                 continue
             a.pop("page_has", None)
+            if not weekend_ok(src, a, fri):
+                _rejected.append((name, a))
+                continue
             found.append(a)
         if found:
             break
@@ -911,18 +940,19 @@ def do_scan(arg: str) -> None:
         free_arts = [a for a in arts if status_of(a) == 1]
         if arts and not free_arts:
             paid.append(name)
-        if free_arts:  # הטור העיקרי של השבוע = הארוך מבין הפתוחים
-            a = max(free_arts, key=lambda a: sum(len(p.split()) for p in a["paras"]))
+        if free_arts:  # הטור העיקרי של השבוע = טור (לא ריאיון), הארוך מבין הפתוחים
+            a = main_pick(free_arts)
             items.append({"writer": name, "paper": paper, "url": a["url"], "title": a["title"], "sub": a["sub"][:300],
                           "date": a["date"], "status": 1, "default": 1, "words": sum(len(p.split()) for p in a["paras"])})
         info = "; ".join(f"{a['date'][5:16]} {a['title'][:50]} ({'free' if status_of(a) == 1 else 'PAY'}, {sum(len(p.split()) for p in a['paras'])}w)" for a in arts[:3])
-        print(f"::notice title={name}::{info or 'לא נמצא'}", flush=True)
+        rej = "; ".join(f"{b['date'][5:16]} {b['title'][:40]}" for n, b in _rejected if n == name)
+        print(f"::notice title={name}::{info or 'לא נמצא'}" + (f" || לא סופ\"ש: {rej}" if rej else ""), flush=True)
     for i, it in enumerate(items):
         it["id"] = f"i{i}"
     wk["items"] = items
     wk["missing"] = missing + paid
     wk.setdefault("checks", []).append(f"{now:%a %H:%M} missing={len(missing)}")
-    hour = "test" if test else arg
+    hour = "test" if test else arg.split(":")[0]
     # שבוע "מוקדם" (columns_rush.txt מכיל את תאריך שישי): כבר הסריקה של 7:00 שולחת עם מה שיש
     try:
         rush = week in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "columns_rush.txt"), encoding="utf-8").read()
@@ -1341,12 +1371,15 @@ def report_html(recs: list) -> str:
             + (f"<ul style='margin:4px 0'>{''.join(rows)}</ul>" if rows else "") + "</div>")
 
 
-def do_build() -> None:
+def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bool = False):
+    """auto = הפעלה אוטומטית מהשרת (בלי חתימה). note = הערה במייל. quiet = בדיקה בלי מייל, עם שמירת מצב.
+    מחזיר {"added": [...], "changed": [...]} בבדיקה."""
     def b64(x: str) -> str:
         return base64.b64decode(x + "=" * (-len(x) % 4)).decode("utf-8", "replace") if x else ""
-    v = b64(os.environ.get("V_B64", "")) or os.environ.get("ARG", "")
-    if v == "nomail":
-        v = os.environ.get("TESTV", "")
+    if v is None:
+        v = b64(os.environ.get("V_B64", "")) or os.environ.get("ARG", "")
+        if v == "nomail":
+            v = os.environ.get("TESTV", "")
     sig = b64(os.environ.get("S_B64", ""))
     parts = v.split("|")
     w, ids, fmt = parts[0], [i for i in (parts[1] if len(parts) > 1 else "").split(",") if i], (parts[2] if len(parts) > 2 else "A5")
@@ -1355,7 +1388,7 @@ def do_build() -> None:
     check = len(parts) > 3 and parts[3] == "V"  # כפתור "בדוק ותקן": בדיקה מחדש + טורים שעלו מאוחר → מתוקן / "תקין"
     nomail = "N" in parts[3:]  # ידני: בלי מייל (רק לוג)
     tag = next((x[2:] for x in parts[3:] if x.startswith("T:")), "")  # ידני: תוספת לנושא המייל (למשל "מתוקן")
-    trusted = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    trusted = auto or os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     if not trusted and not hmac.compare_digest(sig, sign(w, "share" if share else "check" if check else "cols")):
         sys.exit("bad signature")
     week, _, r = w.partition("~")
@@ -1394,7 +1427,7 @@ def do_build() -> None:
                 print(f"::warning title=LATE {name}::{type(e).__name__}: {e}", flush=True)
                 continue
             if found:
-                a = max(found, key=lambda a: sum(len(p.split()) for p in a["paras"]))
+                a = main_pick(found)
                 it = {"writer": name, "paper": paper, "url": a["url"], "title": a["title"], "sub": a["sub"][:300], "date": a["date"],
                       "status": 1, "default": 1, "words": sum(len(p.split()) for p in a["paras"]), "id": f"i{nxt}", "late": 1}
                 nxt += 1
@@ -1403,6 +1436,8 @@ def do_build() -> None:
                 wk["missing"] = [m for m in wk.get("missing", []) if m != name]
                 print(f"::notice title=LATE {name}::{a['title'][:60]}", flush=True)
         ids = ids + [it["id"] for it in added]
+        # טורים מאוחרים שנוספו בבדיקה קודמת (למשל לחיצה כפולה על "בדוק שוב" - 11/12) נכנסים גם הם
+        ids = ids + [it["id"] for it in wk["items"] if it.get("late") and it["id"] not in ids]
     chosen = [it for it in wk["items"] if it["id"] in ids] or [it for it in wk["items"] if it.get("default")]
     arts, skipped = [], []
     for it in chosen:
@@ -1439,13 +1474,16 @@ def do_build() -> None:
                 changed.append(a["writer"])
     for a in arts:
         sigs[a["url"]] = a.get("h", "")
+    if check and quiet:  # בדיקה אוטומטית בלי קובץ (אריה עוד לא בחר): התיקונים נשמרים לבנייה הבאה
+        save_state(state)
+        return {"added": [it["writer"] for it in added], "changed": changed}
     if check and not changed and not added and not nomail:
         send_mail(f"📰 טורי סוף השבוע {wk.get('title', '')} - נבדק ✓",
-                  "<p>בדקתי שוב את כל הטורים שבחרת מול האתרים - <b>אין מה לתקן</b>, הקובץ שקיבלת הוא הסופי.</p>"
+                  (f"<p><b>{esc(note)}</b></p>" if note else "") + "<p>בדקתי שוב את כל הטורים שבחרת מול האתרים - <b>אין מה לתקן</b>, הקובץ שקיבלת הוא הסופי.</p>"
                   + report_html(recs) + (f"<p>עדיין לא עלו: {esc(', '.join(wk.get('missing', [])))}</p>" if wk.get("missing") else ""),
                   to=to)
         save_state(state)
-        return
+        return {"added": [], "changed": []}
     if check:
         wk["rev"] = wk.get("rev", 0) + 1
         tag = tag or "מתוקן"
@@ -1487,6 +1525,8 @@ def do_build() -> None:
             json.dump(state, open(os.environ["STATE_OUT"], "w"), ensure_ascii=False)
         return
     head = f"<h3 style='margin:0'>טורי סוף השבוע {esc(title)}</h3>{how}<ol>{lst}</ol>"
+    if note:
+        head = f"<p style='background:#fff4d6;border-radius:8px;padding:6px 12px'>{esc(note)}</p>" + head
     if share:  # לכל הקבוצה בעותק נסתר (אריה ב"אל"), במנות של עד 90
         for i in range(0, len(GROUP), BCC_CHUNK):
             send_mail(f"📰 {name}", head + "<p>שבת שלום!</p>", final, to=GMAIL_USER, bcc=GROUP[i:i + BCC_CHUNK])
@@ -1518,8 +1558,76 @@ def do_build() -> None:
         head = f"<p style='font-size:17px'><b>🔧 {esc(tag)}</b></p>" + head
     send_mail(f"📰 {name}" + (f" - {tag}" if tag else ""),
               head + changes + skip + (report_html(recs) if recs else "") + share_btn + check_btn + "<p>שבת שלום!</p>", final, to=to)
-    wk.setdefault("built", []).append({"at": datetime.now(IL_TZ).isoformat()[:16], "fmt": fmt, "n": len(arts), "r": r})
+    wk.setdefault("built", []).append({"at": datetime.now(IL_TZ).isoformat()[:16], "fmt": fmt, "n": len(arts), "r": r,
+                                       "ids": [it["id"] for it in chosen]})
     save_state(state)
+    return {"added": [it["writer"] for it in added], "changed": changed}
+
+
+# ---------- אוטומטי בשישי (12/12): 10:30 בדיקה, 14:00 שליחה לקבוצה אם אריה לא שלח ----------
+AUTO_NOTE = "השבוע לא נעשה סריקה משנית על הקונטרס, אז ייתכנו טעויות קטנות."
+
+
+def _last_build(wk: dict):
+    """הבחירה האחרונה של אריה השבוע (ids, פורמט) - או None אם עוד לא בנה."""
+    for b in reversed(wk.get("built", [])):
+        if b.get("r", 0) == 0:
+            ids = b.get("ids") or [it["id"] for it in wk.get("items", []) if it.get("status") == 1]
+            return ids, b.get("fmt", "A5")
+    return None
+
+
+def _all_ids(wk: dict) -> list:
+    return [it["id"] for it in wk.get("items", []) if it.get("status") == 1]
+
+
+def auto_run(arg: str) -> None:
+    kind, _, d = arg.partition(":")
+    d, _, flag = d.partition(":")
+    t = "|N" if flag == "N" else ""  # בדיקה ידנית: בלי מיילים
+    week = d or week_friday(datetime.now(IL_TZ)).isoformat()
+    wk = load_state().get("weeks", {}).get(week)
+    if not wk or not wk.get("items"):
+        if kind == "autocheck":
+            print(f"::warning title=AUTO::no items for {week}", flush=True)
+            return
+        do_scan(f"force:{week}")  # השרת פספס את הסריקות - סורקים עכשיו (שולח גם מייל בחירה)
+        wk = load_state().get("weeks", {}).get(week)
+        if not wk or not wk.get("items"):
+            return
+    last = _last_build(wk)
+    if kind == "autocheck":
+        if last:  # אריה כבר בחר: בדיקה מלאה של הבחירה שלו → "מתוקן" או "נבדק ✓" במייל
+            ids, fmt = last
+            print(f"::notice title=AUTOCHECK::{week} his build {fmt} {len(ids)} cols", flush=True)
+            do_build(f"{week}|{','.join(ids)}|{fmt}|V{t}", auto=True, note="🤖 בדיקה אוטומטית של 10:30")
+            return
+        # עוד לא בחר: בודקים הכול בשקט (התיקונים נשמרים לבנייה), ואם עלו טורים מאוחרים - מייל בחירה מעודכן
+        res = do_build(f"{week}|{','.join(_all_ids(wk))}|A5|V{t}", auto=True, quiet=True) or {}
+        print(f"::notice title=AUTOCHECK::{week} quiet {res}", flush=True)
+        if res.get("added") and not t:
+            wk = load_state()["weeks"][week]
+            built = {b.get("r", 0) for b in wk.get("built", [])}
+            for r, to in enumerate(RECIPIENTS):
+                if r not in built:
+                    _selection_mail(f"{week}~{r}" if r else week, wk, to)
+        return
+    if kind == "autosend":
+        if wk.get("shared"):
+            print(f"::notice title=AUTOSEND::{week} already shared by Arye - nothing to do", flush=True)
+            return
+        if not GROUP:
+            print("::warning title=AUTOSEND::no COLUMNS_GROUP", flush=True)
+            return
+        if last:
+            ids, fmt = last
+        else:  # לא בחר בכלל: כל הטורים, חוברת A5 (קודם בדיקה + טורים שעלו מאוחר)
+            do_build(f"{week}|{','.join(_all_ids(wk))}|A5|V{t}", auto=True, quiet=True)
+            ids, fmt = _all_ids(load_state()["weeks"][week]), "A5"
+        print(f"::notice title=AUTOSEND::{week} {fmt} {len(ids)} cols -> group ({len(GROUP)})", flush=True)
+        do_build(f"{week}|{','.join(ids)}|{fmt}|G{t}", auto=True, note=AUTO_NOTE)
+        return
+    sys.exit(f"unknown auto {kind}")
 
 
 # ---------- בדיקות ----------
@@ -1741,6 +1849,8 @@ def main() -> None:
             sys.exit("::error title=COLUMNS secrets::חסר ב-secrets של nosh-line-ops: " + ", ".join(miss))
     if step == "probe":
         probe(arg)
+    elif step in ("scan", "retry") and arg.split(":")[0] in ("autocheck", "autosend"):
+        auto_run(arg)  # השרת (shows_agent) בשישי 10:30 / 14:00
     elif step in ("scan", "retry"):
         do_scan(arg)
     elif step == "resend":  # ידני: שולח שוב מייל בחירה מהרשימה השמורה (בלי סריקה). arg = DATE|r  (r = מספר נמען)
