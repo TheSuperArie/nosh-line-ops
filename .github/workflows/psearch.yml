@@ -1,0 +1,36 @@
+name: psearch
+# חיפוש אישי בקו (שלוחה 7): תמלול ההקלטה -> פודקאסט/יוטיוב -> העלאה ל-7/3. מופעל מ-psearch_agent בשרת.
+# בדיקה ידנית: אירוע psearch עם client_payload {"mode": "pod"|"yt", "text": "..."}
+on:
+  repository_dispatch:
+    types: [psearch]
+concurrency: psearch
+jobs:
+  s:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: denoland/setup-deno@v2
+        with: {deno-version: v2.x}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-ivrit-turbo-v1
+      - run: |
+          docker run -d --name bgutil -p 4416:4416 --init brainicism/bgutil-ytdlp-pot-provider > /dev/null &
+          which ffmpeg > /dev/null || (sudo apt-get -qq update > /dev/null || true; sudo apt-get -qq install -y --fix-missing ffmpeg > /dev/null)
+          pip install -q -U "yt-dlp[default]" bgutil-ytdlp-pot-provider edge-tts faster-whisper
+          wait
+          for i in $(seq 1 30); do curl -s localhost:4416/ping > /dev/null && break; sleep 1; done
+          python3 tools/fix_cookies.py > /dev/null && cp cookies.txt /tmp/cookies.txt
+          python3 tools/psearch.py
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+          MODE: ${{ github.event.client_payload.mode }}
+          SRC: ${{ github.event.client_payload.src }}
+          TEXT: ${{ github.event.client_payload.text }}
+          OUT: ${{ github.event.client_payload.out }}
