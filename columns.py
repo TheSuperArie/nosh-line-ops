@@ -1091,10 +1091,13 @@ def build_html(arts: list, fmt: str, title: str, hdate: str, fri: date, pad: int
 def toc_level(arts: list, fmt: str, title: str, hdate: str, fri: date) -> int:
     """הרמה הראשונה שבה השער + תוכן העניינים נכנסים בעמוד אחד."""
     from weasyprint import HTML
+    first = arts[0]["id"]
     for i in range(len(TOC_LEVELS)):
-        if len(HTML(string=build_html(arts, fmt, title, hdate, fri, lvl=i, cover_only=True)).render().pages) <= 1:
-            if i:
-                print(f"::notice title=TOC::{fmt} level {i} ({len(arts)} columns)", flush=True)
+        # בדיקה על המסמך המלא (מספרי העמודים בתוכן מאריכים שורות): הטור הראשון חייב להתחיל בעמוד 2
+        pages = HTML(string=build_html(arts, fmt, title, hdate, fri, lvl=i)).render().pages
+        at = next((k for k, pg in enumerate(pages) if first in pg.anchors), -1)
+        print(f"::notice title=TOC {fmt}::level {i}: first column on page {at + 1} ({len(arts)} columns)", flush=True)
+        if at <= 1:
             return i
     return len(TOC_LEVELS) - 1
 
