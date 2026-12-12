@@ -90,8 +90,9 @@ def with_intro(intro, src, dst):
                     "-map", "[o]", "-ac", "1", "-ar", "16000", "-b:a", br, dst], check=True)
 
 
-def present(header, items):
-    """items = [(title, fetch_fn)]: מקריא את האפשרויות, פותח את השער, ומוריד את כולן במקביל."""
+def present(header, items, parallel=True):
+    """items = [(title, fetch_fn)]: מקריא את האפשרויות, פותח את השער, ומוריד את כולן (פודקאסט במקביל; יוטיוב אחד-אחד,
+    כי 5 הורדות בבת אחת = "This content isn't available" - הגבלה של יוטיוב)."""
     lines = [header] + [f"{i}: {short(t)}." for i, (t, _) in enumerate(items, 1)] + ["הקישו את מספר הבחירה."]
     tts_mp3(" ".join(lines), "/tmp/menu.mp3", "+5%")
     put("/tmp/menu.mp3", MENU + "/M1000.wav")
@@ -111,11 +112,15 @@ def present(header, items):
         if not res.get(i):  # לא הצליח - שהמאזין לא יחכה לנצח על המספר הזה
             tts_mp3("את האפשרות הזו לא הצלחתי להוריד. בחרו מספר אחר.", f"/tmp/f{i}.mp3")
             put(f"/tmp/f{i}.mp3", f"{MENU}/{i}/000.wav")
-    ts = [threading.Thread(target=work, args=(i, t, f)) for i, (t, f) in enumerate(items, 1)]
-    for t in ts:
-        t.start()
-    for t in ts:
-        t.join()
+    if parallel:
+        ts = [threading.Thread(target=work, args=(i, t, f)) for i, (t, f) in enumerate(items, 1)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+    else:
+        for i, (t, f) in enumerate(items, 1):
+            work(i, t, f)
     note("PSEARCH done", f"{sum(1 for v in res.values() if v)}/{len(items)} downloaded")
 
 
@@ -287,7 +292,7 @@ def youtube(qq):
     if not hits:
         message(f"לא מצאתי ביוטיוב תוצאות עבור {q}. לחזרה הקישו כוכבית.")
         return
-    present(f"חיפשת: {q}. התוצאות:", [(t, yt_fetch(v)) for v, t in hits])
+    present(f"חיפשת: {q}. התוצאות:", [(t, yt_fetch(v)) for v, t in hits], parallel=False)
 
 
 if MODE == "pod":
