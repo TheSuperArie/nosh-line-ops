@@ -38,6 +38,7 @@ _il_ok = None
 # ---------- הכותבים ----------
 # מקורות: ("ih", שם) ישראל היום | ("mr", מזהה) מקור ראשון | ("maariv", דף) מעריב | ("ynet", None) ידיעות (RSS) |
 #          ("haaretz", None) הארץ | ("be7", שם) בשבע
+# 12/12 הוסרו לבקשת אריה: אנה ברסקי (כתבת, אין טור), אלון בן דוד, אריה אלדד, יוסי יהושע (לא נמצאו אף פעם), יוסי ורטר (בתשלום)
 WRITERS = [
     ("עמית סגל", "ישראל היום", [("ih", "עמית-סגל")]),
     ("יואב לימור", "ישראל היום", [("ih", "יואב-לימור")]),
@@ -47,16 +48,11 @@ WRITERS = [
     ("קלמן ליבסקינד", "מקור ראשון", [("mr", "76497")]),
     ("חגי סגל", "מקור ראשון", [("mr", "72478")]),
     ("בן כספית", "מעריב", [("maariv", "ben-caspit-3775")]),
-    ("אלון בן דוד", "מעריב", [("maariv", "alon-ben-david-3872")]),
-    ("אנה ברסקי", "מעריב", [("maariv", "anna-barsky-25513")]),
-    ("אריה אלדד", "מעריב", [("maariv", "arieh-eldad-14371")]),
     ("נתן זהבי", "מעריב", [("maariv", "natan-zahavi-32")]),
     ("אבי בניהו", "מעריב", [("maariv", "avi-benayahu-9")]),
     ("נחום ברנע", "ידיעות אחרונות", [("ynet", None)]),
     ("סימה קדמון", "ידיעות אחרונות", [("ynet", None)]),
     ("בן-דרור ימיני", "ידיעות אחרונות", [("ynet", None)]),
-    ("יוסי יהושע", "ידיעות אחרונות", [("ynet", None)]),
-    ("יוסי ורטר", "הארץ", [("haaretz", None)]),
     ("עמנואל שילה", "בשבע", [("be7", "עמנואל-שילה")]),
     ("אבישי גרינצייג", "בשבע", [("be7", "אבישי-גרינצייג")]),
     ("יאיר יעקבי", "בשבע - אתנחתא", [("be7", "יאיר-יעקבי")]),
@@ -1384,10 +1380,12 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     parts = v.split("|")
     w, ids, fmt = parts[0], [i for i in (parts[1] if len(parts) > 1 else "").split(",") if i], (parts[2] if len(parts) > 2 else "A5")
     fmt = "A4" if fmt.upper() == "A4" else "A5"
-    share = len(parts) > 3 and parts[3] == "G"  # כפתור "שלח לכל שאר הנמענים" (רק במייל של אריה)
+    share = "G" in parts[3:]  # כפתור "שלח לכל שאר הנמענים" (רק במייל של אריה)
     check = len(parts) > 3 and parts[3] == "V"  # כפתור "בדוק ותקן": בדיקה מחדש + טורים שעלו מאוחר → מתוקן / "תקין"
     nomail = "N" in parts[3:]  # ידני: בלי מייל (רק לוג)
-    tag = next((x[2:] for x in parts[3:] if x.startswith("T:")), "")  # ידני: תוספת לנושא המייל (למשל "מתוקן")
+    tag = next((x[2:] for x in parts[3:] if x.startswith("T:")), "")
+    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":  # ידני בלבד: הערה בראש המייל
+        note = note or next((x[2:] for x in parts[3:] if x.startswith("M:")), "")  # ידני: תוספת לנושא המייל (למשל "מתוקן")
     trusted = auto or os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     if not trusted and not hmac.compare_digest(sig, sign(w, "share" if share else "check" if check else "cols")):
         sys.exit("bad signature")
