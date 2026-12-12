@@ -86,11 +86,16 @@ def with_intro(intro, src, dst):
 
 # ---------- 1. מה ביקשו ----------
 def transcribe(path):
+    import numpy as np
     from faster_whisper import WhisperModel
+    # מפענחים בעצמנו עם ffmpeg (ה-PyAV החדש לא תואם לפענוח של faster-whisper: metadata_errors)
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", path, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    audio = np.frombuffer(raw, dtype=np.float32)
     for name in ("ivrit-ai/whisper-large-v3-turbo-ct2", "small"):
         try:
             m = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
-            segs, _ = m.transcribe(path, language="he", beam_size=5, vad_filter=True)
+            segs, _ = m.transcribe(audio, language="he", beam_size=5, vad_filter=True)
             t = " ".join(s.text for s in segs).strip()
             note("PSEARCH stt", f"model {name}, {len(t)} chars")
             return t
