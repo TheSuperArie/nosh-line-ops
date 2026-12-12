@@ -2,10 +2,10 @@
 1. מוריד את ההקלטה (SRC) ומתמלל בעברית (faster-whisper, מודל ivrit-ai; גיבוי: small).
 2. MODE=pod: מחפש פודקאסט במאגר של אפל (iTunes, בלי מפתח) -> הפיד -> 5 הפרקים האחרונים (MP3 ישיר).
    MODE=yt: חיפוש ביוטיוב -> 5 התוצאות הראשונות (בלי שידורים חיים/שורטס). פודקאסט שלא נמצא -> מחפשים ביוטיוב.
-3. ברגע שיש שמות: מקריאים את 5 האפשרויות (7/3/M1000 = תפריט) ומעלים "שער" (7/8/000) - המאזין שחיכה בלולאה
-   7/5 -> 7/4 -> 7/8 (ריק = חזרה ל-7/4) שומע "מצאתי" ונכנס לתפריט. בינתיים כל 5 התוצאות יורדות במקביל, כל אחת
-   ל-7/3/<מספר>/000.wav. בחר מספר שעוד לא ירד -> 7/6/<מספר> (צלילי המתנה) ושוב 7/3/<מספר> עד שהוא עולה.
-MODE=setup: יוצר את קבצי ההמתנה (7/5/000 הודעה, 7/4/000 + 7/6/1-5/000 צלילים). MODE=fail: הודעת כישלון.
+3. הכול בתיקייה האישית של המתקשר BASE=/7/99/<מספר>. ברגע שיש שמות: בכל תוצאה 3/1-5 קובץ "עוד יורד", מקריאים את
+   5 האפשרויות (3/M1000 = תפריט) ופותחים את השער (8/000) - המאזין שחיכה בלולאה 7/5 -> 7/4 -> 7/8 (מעבר לפי המספר
+   המזוהה ל-BASE/8; ריק = חזרה ל-7/4) שומע "מצאתי" ונכנס לתפריט. התוצאות מחליפות את "עוד יורד" כשהן עולות.
+MODE=setup: קבצי ההמתנה המשותפים (7/5/000 הודעה, 7/4/000 צלילים). MODE=fail: הודעת כישלון ל-BASE.
 המאגר ציבורי: לא מדפיסים ללוג את מה שחיפשו (רק בבדיקה עם TEXT)."""
 import difflib, email.utils, html, json, os, re, subprocess, sys, threading, urllib.parse, urllib.request
 API = "https://www.call2all.co.il/ym/api/"
@@ -13,8 +13,9 @@ KEY = os.environ["YM_TOKEN"].strip()
 MODE = (os.environ.get("MODE") or "pod").strip()
 SRC = (os.environ.get("SRC") or "").strip()
 TEXT = (os.environ.get("TEXT") or "").strip()  # בדיקה: טקסט במקום הקלטה
-MENU = "/7/3"   # תפריט הבחירה; כל תוצאה בתת-שלוחה 1-5
-GATE = "/7/8"   # קובץ "מצאתי" - קיים רק כשהתפריט מוכן
+BASE = (os.environ.get("BASE") or "/7/99/0").strip()  # התיקייה האישית של המתקשר (psearch_agent)
+MENU = BASE + "/3"   # תפריט הבחירה; כל תוצאה בתת-שלוחה 1-5
+GATE = BASE + "/8"   # קובץ "מצאתי" - קיים רק כשהתפריט מוכן
 N = int(os.environ.get("N") or 5)
 VOICE = os.environ.get("NEWS_VOICE", "he-IL-AvriNeural")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
@@ -95,6 +96,9 @@ def present(header, items, parallel=True):
     כי 5 הורדות בבת אחת = "This content isn't available" - הגבלה של יוטיוב)."""
     lines = [header] + [f"{i}: {short(t)}." for i, (t, _) in enumerate(items, 1)] + ["הקישו את מספר הבחירה."]
     tts_mp3(" ".join(lines), "/tmp/menu.mp3", "+5%")
+    tts_mp3("האפשרות הזו עוד יורדת. נסו שוב בעוד רגע.", "/tmp/wip.mp3")
+    for i in range(1, len(items) + 1):
+        put("/tmp/wip.mp3", f"{MENU}/{i}/000.wav")
     put("/tmp/menu.mp3", MENU + "/M1000.wav")
     tts_mp3("מצאתי.", "/tmp/gate.mp3")
     put("/tmp/gate.mp3", GATE + "/000.wav")
@@ -133,17 +137,12 @@ if MODE == "setup":
     sr, t = 16000, np.arange(int(16000 * 0.18)) / 16000
     blip = (np.sin(2 * np.pi * 660 * t) * np.sin(np.pi * t / 0.18) * 0.12).astype(np.float32)
     beat = np.concatenate([blip, np.zeros(int(sr * 1.8) - len(blip), np.float32)])
-    for name, reps in (("/tmp/wait.mp3", 8), ("/tmp/wait_s.mp3", 3)):  # 14 שנ' לחיפוש, 5 שנ' לתוצאה שעוד יורדת
+    for name, reps in (("/tmp/wait.mp3", 8),):  # 14 שנ' של צליל רך
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "f32le", "-ar", "16000", "-ac", "1", "-i", "-",
                         "-ac", "1", "-ar", "16000", "-b:a", "32k", name], input=np.tile(beat, reps).tobytes(), check=True)
     tts_mp3("מחפש. עוד כדקה אקריא את האפשרויות.", "/tmp/w.mp3")
     put("/tmp/w.mp3", "/7/5/000.wav")
     put("/tmp/wait.mp3", "/7/4/000.wav")
-    tts_mp3("עוד רגע, זה יורד.", "/tmp/ws.mp3")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/ws.mp3", "-i", "/tmp/wait_s.mp3", "-filter_complex",
-                    "[0:a][1:a]concat=n=2:v=0:a=1[o]", "-map", "[o]", "-ac", "1", "-ar", "16000", "-b:a", "32k", "/tmp/ws2.mp3"], check=True)
-    for i in range(1, 6):
-        put("/tmp/ws2.mp3", f"/7/6/{i}/000.wav")
     sys.exit(0)
 
 
