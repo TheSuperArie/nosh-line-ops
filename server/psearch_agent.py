@@ -1,7 +1,7 @@
 """חיפוש אישי בקו (שלוחה 7, עם סיסמה) - 13/12/2026.
 המאזין מקליט בשלוחה 7/1 (פודקאסט) או 7/2 (יוטיוב) מה הוא רוצה לשמוע. הסוכן הזה בודק כל 15 שניות אם יש הקלטה חדשה,
 מעביר אותה ל-AgentCode (כדי שלא תטופל פעמיים) ומפעיל ב-GitHub (nosh-line-ops, אירוע psearch) את התמלול, החיפוש
-וההעלאה של התוצאות לשלוחה 7/3 (שמתנגנת למאזין מיד כשהתוצאה הראשונה עולה). בשבת לא רץ (מנהל הסוכנים עוצר אותו)."""
+והקראת 5 אפשרויות (7/3) שהמאזין בוחר ביניהן במקש 1-5. בשבת לא רץ (מנהל הסוכנים עוצר אותו)."""
 import base64, json, re, os, time, urllib.parse, urllib.request
 from datetime import datetime
 try:
@@ -62,10 +62,13 @@ while True:
                     log("move failed", folder, nm, str(r)[:150])
                     continue
                 log("new request", mode, folder, nm, "->", dst)
-                # מנקים את התוצאות הקודמות מיד - המאזין מחכה בלולאה (7/5 -> 7/4 -> 7/3) עד שהתוצאה החדשה עולה
-                for g in ym("GetIVR2Dir", path="ivr2:/7/3").get("files") or []:
-                    if re.match(r"^\d{3}\.wav$", g.get("name") or ""):
-                        ym("FileAction", action="delete", what="ivr2:/7/3/" + g["name"])
+                # מנקים את החיפוש הקודם מיד: השער (7/8), תפריט האפשרויות (7/3/M1000) והתוצאות (7/3/1-5) - המאזין מחכה
+                # בלולאה 7/5 -> 7/4 -> 7/8 עד שהאפשרויות החדשות מוכנות
+                for what in ["/7/8/000.wav", "/7/3/M1000.wav"] + ["/7/3/%d/000.wav" % i for i in range(1, 6)]:
+                    try:
+                        ym("FileAction", action="delete", what="ivr2:" + what)
+                    except Exception:  # noqa: BLE001
+                        pass
                 pending.append({"mode": mode, "src": dst})
         while pending:
             p = pending[0]

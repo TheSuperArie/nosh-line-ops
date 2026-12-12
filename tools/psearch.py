@@ -1,24 +1,23 @@
 """חיפוש אישי בקו (שלוחה 7) - 13/12/2026. מופעל מ-psearch_agent בשרת (אירוע psearch).
 1. מוריד את ההקלטה (SRC) ומתמלל בעברית (faster-whisper, מודל ivrit-ai; גיבוי: small).
-2. MODE=pod: מחפש פודקאסט במאגר של אפל (iTunes, בלי מפתח) -> הפיד -> 3 הפרקים האחרונים (MP3 ישיר).
-   MODE=yt: חיפוש ביוטיוב -> 3 התוצאות הראשונות (בלי שידורים חיים/שורטס) -> הורדה דרך tools/patriots.py.
-   פודקאסט שלא נמצא -> מחפשים ביוטיוב.
-3. כל תוצאה עולה לשלוחה OUT (ברירת מחדל 7/3, start=min) עם הקריין שאומר את השם לפניה; הכי טובה עולה ראשונה ומתנגנת
-   מיד - המאזין מחכה בלולאה 7/5 (הודעה) -> 7/4 (צלילי המתנה) -> 7/3 (ריק = חזרה ל-7/4) עד שהיא עולה.
-MODE=setup: יוצר את קבצי ההמתנה (7/5/000 הודעה, 7/4/000 צלילים).
+2. MODE=pod: מחפש פודקאסט במאגר של אפל (iTunes, בלי מפתח) -> הפיד -> 5 הפרקים האחרונים (MP3 ישיר).
+   MODE=yt: חיפוש ביוטיוב -> 5 התוצאות הראשונות (בלי שידורים חיים/שורטס). פודקאסט שלא נמצא -> מחפשים ביוטיוב.
+3. ברגע שיש שמות: מקריאים את 5 האפשרויות (7/3/M1000 = תפריט) ומעלים "שער" (7/8/000) - המאזין שחיכה בלולאה
+   7/5 -> 7/4 -> 7/8 (ריק = חזרה ל-7/4) שומע "מצאתי" ונכנס לתפריט. בינתיים כל 5 התוצאות יורדות במקביל, כל אחת
+   ל-7/3/<מספר>/000.wav. בחר מספר שעוד לא ירד -> 7/6/<מספר> (צלילי המתנה) ושוב 7/3/<מספר> עד שהוא עולה.
+MODE=setup: יוצר את קבצי ההמתנה (7/5/000 הודעה, 7/4/000 + 7/6/1-5/000 צלילים). MODE=fail: הודעת כישלון.
 המאגר ציבורי: לא מדפיסים ללוג את מה שחיפשו (רק בבדיקה עם TEXT)."""
-import difflib, email.utils, html, json, os, re, subprocess, sys, urllib.parse, urllib.request
+import difflib, email.utils, html, json, os, re, subprocess, sys, threading, urllib.parse, urllib.request
 API = "https://www.call2all.co.il/ym/api/"
 KEY = os.environ["YM_TOKEN"].strip()
 MODE = (os.environ.get("MODE") or "pod").strip()
 SRC = (os.environ.get("SRC") or "").strip()
 TEXT = (os.environ.get("TEXT") or "").strip()  # בדיקה: טקסט במקום הקלטה
-OUT = (os.environ.get("OUT") or "/7/3").strip()
-KEEP = int(os.environ.get("KEEP") or 15)
-N = int(os.environ.get("N") or 3)
+MENU = "/7/3"   # תפריט הבחירה; כל תוצאה בתת-שלוחה 1-5
+GATE = "/7/8"   # קובץ "מצאתי" - קיים רק כשהתפריט מוכן
+N = int(os.environ.get("N") or 5)
 VOICE = os.environ.get("NEWS_VOICE", "he-IL-AvriNeural")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def note(title, msg):
@@ -35,8 +34,12 @@ def get(url, timeout=40):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=timeout).read()
 
 
-def say(text, path):
-    subprocess.run(["edge-tts", "--voice", VOICE, "--rate=+0%", "--text", text, "--write-media", path], check=True, timeout=120)
+def say(text, path, rate="+0%"):
+    for _ in range(3):
+        if subprocess.run(["edge-tts", "--voice", VOICE, f"--rate={rate}", "--text", text, "--write-media", path],
+                          timeout=120).returncode == 0:
+            return
+    raise RuntimeError("edge-tts failed")
 
 
 def clean(t):
@@ -47,28 +50,29 @@ def clean(t):
     return re.sub(r"\s+", " ", t.replace("|", " ")).strip(" -.")
 
 
-def upload(mp3):
-    d = ym("GetIVR2Dir", path="ivr2:" + OUT)
-    nums = sorted(int(m.group(1)) for f in d.get("files") or [] if (m := re.match(r"^(\d{3})\.wav$", f.get("name", ""))))
-    for n in nums[:max(0, len(nums) - (KEEP - 1))]:
-        ym("FileAction", action="delete", what=f"ivr2:{OUT}/{n:03d}.wav")
-    if nums and nums[-1] >= 990:
-        for i, n in enumerate(nums):
-            if n != 100 + i:
-                ym("FileAction", action="move", what=f"ivr2:{OUT}/{n:03d}.wav", target=f"ivr2:{OUT}/{100 + i:03d}.wav")
-        nums = list(range(100, 100 + len(nums)))
-    slot = f"{(nums[-1] + 1) if nums else 100:03d}"
-    out = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:{OUT}/{slot}.wav", "-F", "convertAudio=1",
+def short(t, words=12):
+    w = clean(t).split()
+    return " ".join(w[:words]) + (" ..." if len(w) > words else "")
+
+
+def put(mp3, path):
+    """מעלה קובץ שמע לנתיב קבוע בקו (ימות ממיר ל-wav)."""
+    out = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:{path}", "-F", "convertAudio=1",
                           "-F", f"file=@{mp3};filename=p.mp3", API + "UploadFile"], capture_output=True, text=True).stdout
-    note("PSEARCH upload", f"{OUT}/{slot} {os.path.getsize(mp3) / 1048576:.1f}MB {out[:120]}")
+    note("PSEARCH upload", f"{path} {os.path.getsize(mp3) / 1048576:.1f}MB {out[:80]}")
     return '"OK"' in out
 
 
+def tts_mp3(text, dst, rate="+0%"):
+    say(text, dst + ".raw.mp3", rate)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", dst + ".raw.mp3", "-ac", "1", "-ar", "16000", "-b:a", "32k", dst], check=True)
+
+
 def message(text):
-    """הודעה קצרה בלבד (לא מצאתי / לא שמעתי) - עולה לשלוחת התוצאות."""
-    say(text, "/tmp/msg.mp3")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/msg.mp3", "-ac", "1", "-ar", "16000", "-b:a", "24k", "/tmp/m.mp3"], check=True)
-    upload("/tmp/m.mp3")
+    """אין תוצאות / לא שמעתי / נכשל: השער אומר את ההודעה, והתפריט חוזר עליה."""
+    tts_mp3(text, "/tmp/m.mp3")
+    put("/tmp/m.mp3", MENU + "/M1000.wav")
+    put("/tmp/m.mp3", GATE + "/000.wav")
 
 
 def with_intro(intro, src, dst):
@@ -78,12 +82,64 @@ def with_intro(intro, src, dst):
     except Exception:  # noqa: BLE001
         dur = 0
     br = "16k" if dur > 3 * 3600 else "24k"
-    say(intro + ".", "/tmp/intro.mp3")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/intro.mp3", "-f", "lavfi", "-t", "0.7", "-i", "anullsrc=r=16000:cl=mono",
+    say(intro + ".", dst + ".intro.mp3")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", dst + ".intro.mp3", "-f", "lavfi", "-t", "0.7", "-i", "anullsrc=r=16000:cl=mono",
                     "-i", src, "-filter_complex",
                     "[0:a]aresample=16000,aformat=channel_layouts=mono[a];[1:a]aformat=channel_layouts=mono[b];"
                     "[2:a]aresample=16000,aformat=channel_layouts=mono[c];[a][b][c]concat=n=3:v=0:a=1[o]",
                     "-map", "[o]", "-ac", "1", "-ar", "16000", "-b:a", br, dst], check=True)
+
+
+def present(header, items):
+    """items = [(title, fetch_fn)]: מקריא את האפשרויות, פותח את השער, ומוריד את כולן במקביל."""
+    lines = [header] + [f"{i}: {short(t)}." for i, (t, _) in enumerate(items, 1)] + ["הקישו את מספר הבחירה."]
+    tts_mp3(" ".join(lines), "/tmp/menu.mp3", "+5%")
+    put("/tmp/menu.mp3", MENU + "/M1000.wav")
+    tts_mp3("מצאתי.", "/tmp/gate.mp3")
+    put("/tmp/gate.mp3", GATE + "/000.wav")
+    note("PSEARCH menu", f"{len(items)} options ready")
+    res = {}
+
+    def work(i, title, fetch):
+        raw = f"/tmp/r{i}"
+        try:
+            if fetch(raw):
+                with_intro(clean(title), raw, f"/tmp/o{i}.mp3")
+                res[i] = put(f"/tmp/o{i}.mp3", f"{MENU}/{i}/000.wav")
+        except Exception as e:  # noqa: BLE001
+            print(f"::warning title=PSEARCH item {i}::{str(e)[:300]}", flush=True)
+        if not res.get(i):  # לא הצליח - שהמאזין לא יחכה לנצח על המספר הזה
+            tts_mp3("את האפשרות הזו לא הצלחתי להוריד. בחרו מספר אחר.", f"/tmp/f{i}.mp3")
+            put(f"/tmp/f{i}.mp3", f"{MENU}/{i}/000.wav")
+    ts = [threading.Thread(target=work, args=(i, t, f)) for i, (t, f) in enumerate(items, 1)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    note("PSEARCH done", f"{sum(1 for v in res.values() if v)}/{len(items)} downloaded")
+
+
+# ---------- MODE: fail / setup ----------
+if MODE == "fail":  # הריצה נכשלה - שהמאזין לא יחכה לנצח בלולאת ההמתנה
+    message("משהו השתבש בחיפוש. לחזרה הקישו כוכבית, ונסו שוב.")
+    sys.exit(0)
+if MODE == "setup":
+    import numpy as np
+    sr, t = 16000, np.arange(int(16000 * 0.18)) / 16000
+    blip = (np.sin(2 * np.pi * 660 * t) * np.sin(np.pi * t / 0.18) * 0.12).astype(np.float32)
+    beat = np.concatenate([blip, np.zeros(int(sr * 1.8) - len(blip), np.float32)])
+    for name, reps in (("/tmp/wait.mp3", 8), ("/tmp/wait_s.mp3", 3)):  # 14 שנ' לחיפוש, 5 שנ' לתוצאה שעוד יורדת
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "f32le", "-ar", "16000", "-ac", "1", "-i", "-",
+                        "-ac", "1", "-ar", "16000", "-b:a", "32k", name], input=np.tile(beat, reps).tobytes(), check=True)
+    tts_mp3("מחפש. עוד כדקה אקריא את האפשרויות.", "/tmp/w.mp3")
+    put("/tmp/w.mp3", "/7/5/000.wav")
+    put("/tmp/wait.mp3", "/7/4/000.wav")
+    tts_mp3("עוד רגע, זה יורד.", "/tmp/ws.mp3")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/ws.mp3", "-i", "/tmp/wait_s.mp3", "-filter_complex",
+                    "[0:a][1:a]concat=n=2:v=0:a=1[o]", "-map", "[o]", "-ac", "1", "-ar", "16000", "-b:a", "32k", "/tmp/ws2.mp3"], check=True)
+    for i in range(1, 6):
+        put("/tmp/ws2.mp3", f"/7/6/{i}/000.wav")
+    sys.exit(0)
 
 
 # ---------- 1. מה ביקשו ----------
@@ -106,23 +162,6 @@ def transcribe(path):
     return ""
 
 
-if MODE == "fail":  # הריצה נכשלה - שהמאזין לא יחכה לנצח בלולאת ההמתנה
-    message("משהו השתבש בחיפוש. נסה שוב בעוד רגע.")
-    sys.exit(0)
-if MODE == "setup":
-    import numpy as np
-    sr, t = 16000, np.arange(int(16000 * 0.18)) / 16000
-    blip = (np.sin(2 * np.pi * 660 * t) * np.sin(np.pi * t / 0.18) * 0.12).astype(np.float32)
-    beat = np.concatenate([blip, np.zeros(int(sr * 1.8) - len(blip), np.float32)])
-    pcm = np.tile(beat, 8)  # ~14 שנ' של צליל רך כל 1.8 שנ'
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "f32le", "-ar", "16000", "-ac", "1", "-i", "-",
-                    "-ac", "1", "-ar", "16000", "-b:a", "32k", "/tmp/wait.mp3"], input=pcm.tobytes(), check=True)
-    say("מחפש. זה לוקח בערך דקה, וההשמעה תתחיל לבד.", "/tmp/w.mp3")
-    for mp3, path in (("/tmp/wait.mp3", "/7/4/000.wav"), ("/tmp/w.mp3", "/7/5/000.wav")):
-        out = subprocess.run(["curl", "-sS", "-F", f"token={KEY}", "-F", f"path=ivr2:{path}", "-F", "convertAudio=1",
-                              "-F", f"file=@{mp3};filename=p.mp3", API + "UploadFile"], capture_output=True, text=True).stdout
-        note("PSEARCH setup", f"{path} {out[:100]}")
-    sys.exit(0)
 if TEXT.startswith("say:"):  # בדיקת תמלול: הקריין אומר את הטקסט, ואז מתמללים אותו
     say(TEXT[4:], "/tmp/q.mp3")
     q = transcribe("/tmp/q.mp3")
@@ -143,7 +182,7 @@ q = re.sub(r"[^\w\s'\"״׳-]", " ", q)
 q = re.sub(r"\b(סולמית|פודקאסט של|הפודקאסט|פודקאסט)\b", " ", q) if MODE == "pod" else q
 q = re.sub(r"\s+", " ", q).strip()
 if len(q) < 2:
-    message("לא הצלחתי לשמוע מה ביקשת. נסה שוב, ודבר קרוב לטלפון.")
+    message("לא הצלחתי לשמוע מה ביקשת. לחזרה הקישו כוכבית, ונסו שוב קרוב לטלפון.")
     sys.exit(0)
 
 
@@ -152,6 +191,13 @@ def norm(s):
 
 
 # ---------- 2א. פודקאסט ----------
+def curl_fetch(url):
+    def f(raw):
+        r = subprocess.run(["curl", "-sSL", "-A", UA, "-m", "1200", "-o", raw, url], capture_output=True, text=True)
+        return r.returncode == 0 and os.path.exists(raw) and os.path.getsize(raw) > 20000
+    return f
+
+
 def podcast():
     best = None
     for country in ("IL", "US"):
@@ -193,27 +239,34 @@ def podcast():
         eps.append((ts, clean(t), html.unescape(enc.group(1))))
     eps = sorted(eps, key=lambda e: -e[0])[:N]
     if not eps:
-        message(f"מצאתי את הפודקאסט {clean(name)}, אבל אין בו פרקים להשמעה.")
+        message(f"מצאתי את הפודקאסט {clean(name)}, אבל אין בו פרקים. לחזרה הקישו כוכבית.")
         return True
-    up = 0
-    for i, (ts, t, url) in enumerate(eps):  # החדש ביותר עולה ראשון ומתנגן מיד (7/3 מתנגנת מהנמוך לגבוה)
-        r = subprocess.run(["curl", "-sSL", "-A", UA, "-m", "1200", "-o", "/tmp/ep", url], capture_output=True, text=True)
-        if r.returncode or os.path.getsize("/tmp/ep") < 20000:
-            print(f"::warning title=PSEARCH ep::download failed {r.stderr[:200]}")
-            continue
-        intro = f"{clean(name)}. {t}"
-        if i == 0:
-            intro = f"חיפשת: {q}. הפרק האחרון של {intro}"
-        with_intro(intro, "/tmp/ep", "/tmp/p.mp3")
-        up += upload("/tmp/p.mp3")
-    note("PSEARCH pod", f"uploaded {up}/{len(eps)}")
+    present(f"מצאתי את הפודקאסט {clean(name)}. הפרקים האחרונים:",
+            [(t or f"פרק {i}", curl_fetch(u)) for i, (_, t, u) in enumerate(eps, 1)])
     return True
 
 
 # ---------- 2ב. יוטיוב ----------
+def yt_fetch(vid):
+    def f(raw):
+        for cookies, client in [(True, None), (True, "web_safari"), (True, "mweb"), (True, "tv"), (False, None), (False, "tv")]:
+            extra = ["--extractor-args", f"youtube:player_client={client}"] if client else []
+            if cookies:
+                extra += ["--cookies", "/tmp/cookies.txt"]
+            if os.path.exists(raw):
+                os.remove(raw)
+            r = subprocess.run(["yt-dlp"] + extra + ["-f", "bestaudio/best", "-o", raw, "--no-part", "--no-warnings",
+                                f"https://www.youtube.com/watch?v={vid}"], capture_output=True, text=True)
+            if r.returncode == 0 and os.path.exists(raw):
+                return True
+            print(f"::warning title=PSEARCH yt {client or 'default'} cookies={cookies}::{(r.stderr or '')[-200:]}", flush=True)
+        return False
+    return f
+
+
 def youtube(qq):
     r = subprocess.run(["yt-dlp", "--cookies", "/tmp/cookies.txt", "--flat-playlist", "--no-warnings",
-                        "--print", "%(id)s\t%(duration)s\t%(live_status)s\t%(title)s", f"ytsearch12:{qq}"],
+                        "--print", "%(id)s\t%(duration)s\t%(live_status)s\t%(title)s", f"ytsearch15:{qq}"],
                        capture_output=True, text=True, timeout=180)
     hits = []
     for line in r.stdout.splitlines():
@@ -232,19 +285,9 @@ def youtube(qq):
             break
     note("PSEARCH yt", f"{len(hits)} results")
     if not hits:
-        message(f"לא מצאתי ביוטיוב תוצאות עבור {q}.")
+        message(f"לא מצאתי ביוטיוב תוצאות עבור {q}. לחזרה הקישו כוכבית.")
         return
-    titles = {v: clean(t) for v, t in hits}
-    titles[hits[0][0]] = f"חיפשת: {q}. התוצאה הראשונה: {clean(hits[0][1])}"
-    ym("UploadTextFile", what="ivr2:/AgentCode/psearch_done.json", contents="[]")
-    env = {**os.environ, "VID": ",".join(v for v, _ in hits), "FOLDER": OUT, "KEEP": str(KEEP), "PL": "",
-           "DONE": "ivr2:/AgentCode/psearch_done.json", "INTRO": "title", "TITLES": json.dumps(titles, ensure_ascii=False),
-           "LABEL": "PSEARCH", "TEST": "", "WATCH": "", "PLF": ""}
-    if len(hits) == 1:
-        env["VID"] = hits[0][0]
-    rc = subprocess.run([sys.executable, os.path.join(HERE, "patriots.py")], env=env).returncode
-    if rc:
-        print("::warning title=PSEARCH yt::some downloads failed")
+    present(f"חיפשת: {q}. התוצאות:", [(t, yt_fetch(v)) for v, t in hits])
 
 
 if MODE == "pod":
