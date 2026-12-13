@@ -178,6 +178,10 @@ for c in os.environ.get("INSPECT", "").split(";"):
     elif c.startswith("dl "):
         with urllib.request.urlopen(API + "DownloadFile?" + urllib.parse.urlencode({"token": KEY, "path": c[3:]}), timeout=60) as r:
             print("CAT dl", c[3:], r.headers.get("content-type"), repr(r.read()[:200]))
+    elif c.startswith("tail "):  # tail path|n - סוף קובץ טקסט
+        path, _, n = c[5:].partition("|")
+        t = call("GetTextFile", what=path).get("contents") or ""
+        print("CAT tail", path, len(t), repr(t[-int(n or 2000):]))
     elif c.startswith("slice "):  # slice path|start|len  - קטע מקובץ טקסט
         path, a, n = (c[6:].split("|") + ["0", "3000"])[:3]
         t = call("GetTextFile", what=path).get("contents") or ""
