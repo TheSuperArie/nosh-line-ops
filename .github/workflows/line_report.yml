@@ -26,3 +26,4 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           GH_DISPATCH: ${{ secrets.GH_DISPATCH }}
           DAYS: ${{ github.event.client_payload.days }}
+          SINCE: ${{ github.event.client_payload.since }}

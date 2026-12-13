@@ -114,7 +114,13 @@ def main():
     who = lambda p: NM.get(p) or ("מספר …" + p[-4:] if p else "?")
 
     title = {}
-    day_rows = [r for r in folder_rows if r.get("EnterDate") in want]
+    since = (os.environ.get("SINCE") or "").strip()  # (13/12) "07:00" - רק האזנות מהשעה הזאת והלאה
+    def after(r):
+        if not since:
+            return True
+        m = re.match(r"(\d{1,2}):(\d{2})", r.get("EnterTime") or r.get("Time") or r.get("StartTime") or "")
+        return bool(m) and f"{int(m[1]):02d}:{m[2]}" >= since
+    day_rows = [r for r in folder_rows if r.get("EnterDate") in want and after(r)]
     month_key = now.strftime("/%m/%Y") if now.day > 1 else days[-1].strftime("/%m/%Y")
     mon_rows = [r for r in folder_rows if (r.get("EnterDate") or "").endswith(month_key)]
     per, tot, calls, mon = collections.defaultdict(collections.Counter), collections.Counter(), collections.defaultdict(set), collections.Counter()
@@ -135,7 +141,7 @@ def main():
         b = "".join("<tr>" + "".join(f"<td {td}>{x}</td>" for x in r) + "</tr>" for r in body)
         return f'<table dir="rtl" style="{css}"><tr style="background:#eee">{h}</tr>{b}</table>'
 
-    daystr = " + ".join(d.strftime("%d/%m") for d in days)
+    daystr = " + ".join(d.strftime("%d/%m") for d in days) + (f" מהשעה {since}" if since else "")
     parts = [f'<div dir="rtl" style="font-family:Arial"><h2>דוח האזנה - {daystr}</h2>',
              f"<p>{len(tot)} מאזינים, סך הכול {fmt_min(sum(tot.values()))}.</p>"]
     if tot:
@@ -147,7 +153,7 @@ def main():
             [T(fo), fmt_min(s), len(extu[fo])] for fo, s in ext.most_common() if s >= 30]))
 
     # זמן בכל קובץ
-    pr = [r for r in play_rows if r.get("EnterDate") in want or r.get("Date") in want]
+    pr = [r for r in play_rows if (r.get("EnterDate") in want or r.get("Date") in want) and after(r)]
     if pr:
         fkey = lambda r: (r.get("Folder", ""), r.get("Current") or r.get("File") or r.get("What") or "?")
         ft, fu, flen = collections.Counter(), collections.defaultdict(set), {}
