@@ -141,6 +141,24 @@ for c in os.environ.get("INSPECT", "").split(";"):
             r = urllib.request.urlopen(urllib.request.Request(API + "UploadTextFile", data=urllib.parse.urlencode({"token": KEY, "what": path, "contents": "\n".join(cur)}).encode()), timeout=60)
             chk = [x.strip() for x in (call("GetTextFile", what=path).get("contents") or "").splitlines() if x.strip()]
             print("CAT addnum", path, json.loads(r.read().decode()).get("responseStatus"), "added ..." + num[-4:], "present", num in chk, "total", len(chk))
+    elif c.startswith("numcheck "):  # numcheck path1,path2|0500000000 - האם מספר ברשימה (בלי להדפיס מספרים: רק מסכה)
+        paths, _, num = c[9:].partition("|")
+        num = re.sub(r"\D", "", num)
+        mask = lambda s: re.sub(r"\d", "X", s[:-3]) + s[-3:] if len(s) > 3 else s
+        for path in paths.split(","):
+            raw = call("GetTextFile", what=path).get("contents") or ""
+            lines = raw.split("\n")
+            exact = sum(1 for x in lines if x == num)
+            near = [mask(repr(x)) for x in lines if num[-7:] in re.sub(r"\D", "", x)]
+            print("CAT numcheck", path, "lines", len([x for x in lines if x.strip()]), "CR" if "\r" in raw else "noCR",
+                  "exact", exact, "near", near[:5])
+    elif c.startswith("numlog "):  # numlog logpath|0500000000 - שורות לוג של מספר (בלי המספר): תיקייה/תאריך/שעה
+        path, _, num = c[7:].partition("|")
+        num = re.sub(r"\D", "", num)
+        t = call("GetTextFile", what=path).get("contents") or ""
+        rows = [dict(x.split("#", 1) for x in ln.split("%") if "#" in x) for ln in t.splitlines() if num[-9:] in re.sub(r"\D", "", ln)]
+        keep = lambda r: {k: v for k, v in r.items() if not re.search(r"\d{7,}", v) or k.lower().endswith(("date", "time"))}
+        print("CAT numlog", path, "rows", len(rows), [keep(r) for r in rows[-6:]])
     elif c.startswith("mkext "):
         path, _, typ = c[6:].partition("|")
         print("CAT mkext", path, json.dumps(call("UpdateExtension", path=path, type=typ or "playfile"), ensure_ascii=False)[:200])

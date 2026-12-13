@@ -18,11 +18,19 @@ PASS = (os.environ.get("GMAIL_APP_PASSWORD") or CFG.get("pass", "")).replace(" "
 LABEL = os.environ.get("REPORT_LABEL", "דוח הקו נווה שלום")
 
 
+class YemotError(Exception):
+    pass
+
+
 def call(name, **p):
     p["token"] = KEY
     req = urllib.request.Request(API + name, data=urllib.parse.urlencode(p).encode())
     with urllib.request.urlopen(req, timeout=120) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
+        d = json.loads(r.read().decode("utf-8", "replace"))
+    msg = str(d.get("message") or "")
+    if d.get("responseStatus") == "EXCEPTION" and re.search(r"token|login|locked|password", msg, re.I):
+        raise YemotError(msg)  # בעיית התחברות - לא לשלוח דוח של אפסים
+    return d
 
 
 def text(path):
@@ -199,5 +207,25 @@ def main():
     M.logout()
 
 
+def warn(err):
+    """אין גישה לימות - מייל אזהרה במקום דוח ריק."""
+    body = ("<div dir='rtl' style='font-family:Arial'><h2>⚠️ דוח ההאזנה לא נוצר - אין גישה לימות</h2>"
+            f"<p>ימות ענו: <b>{html.escape(err)}</b></p>"
+            "<p>כנראה הסיסמה של הקו שונתה או שהחשבון ננעל. כל עוד זה כך גם הסוכנים בשרת לא מעלים כלום לקו.</p>"
+            "<p style='color:#777;font-size:12px'>נשלח אוטומטית מ-nosh-line-ops (line_report).</p></div>")
+    msg = MIMEText(body, "html", "utf-8")
+    msg["Subject"] = "⚠️ דוח האזנה לקו - אין גישה לימות"
+    msg["From"] = f"דוח הקו <{USER}>"
+    msg["To"] = os.environ.get("TO") or USER
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+        s.login(USER, PASS)
+        s.send_message(msg)
+    print("warning sent (yemot login error)")
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except YemotError as e:
+        warn(str(e))
+        raise SystemExit(1)
