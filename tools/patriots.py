@@ -1,7 +1,7 @@
 """מוריד סרטון מיוטיוב (עוגיות + PO token) כשמע ומעלה לשלוחה בשם קבוע (המספר הבא), ושומר רק KEEP אחרונים.
 ברירת מחדל: הפטריוטים -> 2/1/3. עם FOLDER/KEEP/DONE/CH/MATCH/LABEL (מ-client_payload של "ytline") - כל סדרה אחרת,
 למשל דרשת הרב ברוך רוזנבלום -> 8/2/1 (2 אחרונות)."""
-import json, os, re, subprocess, sys, urllib.parse, urllib.request
+import json, os, re, subprocess, sys, time, urllib.parse, urllib.request
 from html import unescape as html_unescape
 API = "https://www.call2all.co.il/ym/api/"
 KEY = os.environ["YM_TOKEN"].strip()
@@ -32,12 +32,30 @@ def read_json(path, default):
         return default
 
 
-def done_list():
+def done_list(strict=False):
+    """רשימת הסרטונים שכבר עלו. (13/12) אם ימות מחזיר שגיאה (למשל חשבון נעול) מתקבל dict ולא רשימה:
+    בבדיקות - רשימה ריקה; בכתיבה (strict) - None, כדי לא לדרוס את הרשימה."""
     try:
         q = urllib.parse.urlencode({"token": KEY, "path": DONE})
-        return json.loads(urllib.request.urlopen(API + "DownloadFile?" + q, timeout=60).read().decode() or "[]")
+        d = json.loads(urllib.request.urlopen(API + "DownloadFile?" + q, timeout=60).read().decode() or "[]")
     except Exception:  # noqa: BLE001
-        return []
+        d = None
+    if isinstance(d, list):
+        return d
+    return None if strict else []
+
+
+def mark_done(v):
+    """מוסיף לרשימת הבוצעו - קורא מחדש לפני כתיבה, ולא כותב אם הקריאה נכשלה."""
+    for _ in range(6):
+        d = done_list(strict=True)
+        if d is not None:
+            if v not in d:
+                ym("UploadTextFile", what=DONE, contents=json.dumps((d + [v])[-400:]))
+            return True
+        time.sleep(15)
+    print(f"::warning title={LABEL} done::לא הצלחתי לקרוא את רשימת הבוצעו - {v} לא סומן")
+    return False
 
 
 vid = (os.environ.get("VID") or "").strip()
@@ -172,7 +190,7 @@ GONE = ("Video unavailable", "Private video", "has been removed", "This video is
 if not ok and errs and all(any(g in e for g in GONE) for e in errs):
     # (29/11) הסרטון נמחק/הוסתר - מסמנים כבוצע כדי שהשרת לא ינסה שוב, ויוצאים בלי כישלון (בלי מייל)
     if not TEST:
-        ym("UploadTextFile", what=DONE, contents=json.dumps((done + [vid])[-400:]))
+        mark_done(vid)
     print(f"::notice title={LABEL} skip::{vid} לא זמין ביוטיוב (נמחק/הוסתר) - מדלגים ולא מנסים שוב")
     sys.exit(0)
 RETRY = int(os.environ.get("RETRY") or 0)
@@ -240,4 +258,4 @@ print(f"::notice title={LABEL} upload::{vid} -> {FOLDER}/{slot} {os.path.getsize
 if '"OK"' not in out:
     sys.exit(1)
 if not TEST:
-    ym("UploadTextFile", what=DONE, contents=json.dumps((done + [vid])[-400:]))
+    mark_done(vid)
