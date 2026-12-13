@@ -178,6 +178,11 @@ for c in os.environ.get("INSPECT", "").split(";"):
     elif c.startswith("dl "):
         with urllib.request.urlopen(API + "DownloadFile?" + urllib.parse.urlencode({"token": KEY, "path": c[3:]}), timeout=60) as r:
             print("CAT dl", c[3:], r.headers.get("content-type"), repr(r.read()[:200]))
+    elif c.startswith("fields "):  # fields path - שמות השדות בלוג ymgr + דוגמה מוסתרת (ספרות -> X)
+        t = call("GetTextFile", what=c[7:]).get("contents") or ""
+        rows = [dict(x.split("#", 1) for x in ln.split("%") if "#" in x) for ln in t.splitlines() if "#" in ln]
+        ex = {k: re.sub(r"\d{5,}", "X", v)[:40] for k, v in (rows[-1] if rows else {}).items()}
+        print("CAT fields", c[7:], "rows", len(rows), ex)
     elif c.startswith("tail "):  # tail path|n - סוף קובץ טקסט
         path, _, n = c[5:].partition("|")
         t = call("GetTextFile", what=path).get("contents") or ""
