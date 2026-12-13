@@ -110,6 +110,9 @@ def main():
     play_rows = []
     for nm in play_files:
         play_rows += rows(text("ivr2:/Log/" + nm))
+    if not play_rows:  # (13/12) ימות שומרים בתת-תיקייה: Log/LogPlaybackPlayStop/LogPlaybackPlayStop.YYYY-MM.ymgr (+ קבצים יומיים - לא קוראים, כפול)
+        for m in months:
+            play_rows += rows(text(f"ivr2:/Log/LogPlaybackPlayStop/LogPlaybackPlayStop.{m}.ymgr"))
     NM = names()
     who = lambda p: NM.get(p) or ("מספר …" + p[-4:] if p else "?")
 
@@ -161,8 +164,11 @@ def main():
         for r in pr:
             k, s = fkey(r), int(r.get("TimeTotal") or 0)
             ft[k] += s; fu[k].add(r.get("Phone", "")); fpp[k][r.get("Phone", "")] += s
-            if (r.get("FileLength") or "").isdigit():
-                flen[k] = int(r["FileLength"])
+            fl = r.get("FileLength") or ""
+            if fl.isdigit():
+                flen[k] = int(fl)
+            elif re.fullmatch(r"\d+(:\d{1,2}){1,2}", fl):  # "1:18:36" / "12:05"
+                flen[k] = sum(int(x) * 60 ** i for i, x in enumerate(reversed(fl.split(":"))))
         body = []
         for k, s in ft.most_common():
             if s < 30:
