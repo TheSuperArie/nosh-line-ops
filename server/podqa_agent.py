@@ -9,7 +9,7 @@
   כשהמאזין אומר שהכל בסדר (או מקיש סולמית מיד) -> "מצוין, ממשיכים בפרק" -> B/4 = חזרה למקום שבו עצרו (last_play_of=3/N/M).
 תמלול כל פרק נשמר פעם אחת ב-ivr2:/AgentCode/podtx_N_M.txt. המפתח של Gemini: ivr2:/AgentCode/gemini.txt (מסוד GEMINI_API_KEY).
 בשבת לא רץ (מנהל הסוכנים עוצר). לא נכתבים ללוג מספרי טלפון או תוכן השאלות."""
-import asyncio, base64, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, uuid
+import asyncio, base64, threading, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, uuid
 from datetime import datetime
 try:
     from zoneinfo import ZoneInfo
@@ -50,7 +50,7 @@ _status = []
 def log(*a):
     line = datetime.now(IL).strftime("%d/%m %H:%M:%S") + " " + " ".join(str(x) for x in a)
     print(line.replace(" ", " [podqa] ", 1), flush=True)
-    _status.append(line)  # גם לקובץ סטטוס ב-ימות (בלי מספרי טלפון ובלי תוכן שאלות)
+    _status.append(re.sub(r"[&#%?=+]", " ", line))  # גם לקובץ סטטוס ב-ימות (בלי מספרי טלפון ובלי תוכן שאלות)
     del _status[:-40]
     try:
         ym("UploadTextFile", what="ivr2:/AgentCode/podqa_status.txt", contents="\n".join(_status))
@@ -349,7 +349,7 @@ def answer(n, m, sub, rec, key):
 
 key = gemini_key()
 log("started", "gemini key", "yes" if key else "NO")
-known, last_scan = set(), 0
+known, last_scan, _pre = set(), 0, []
 while True:
     try:
         if time.time() - last_scan > 600:  # פרקים חדשים -> מקש 8 ושלוחות שאלה
@@ -360,12 +360,15 @@ while True:
                     known.add((n, m))
             key = gemini_key() or key
             last_scan = time.time()
-            if key:  # תמלול מראש לכל פרק, כדי שגם השאלה הראשונה על פרק תיענה מהר
-                for n, m in sorted(known):
-                    try:
-                        transcript(n, m, key)
-                    except Exception as e:  # noqa: BLE001
-                        log("pre-transcript error", n, m, str(e)[:120])
+            if key and not (_pre and _pre[0].is_alive()):  # תמלול מראש ברקע - לא מעכב תשובות לשאלות
+                def pre(eps_, k_):
+                    for n_, m_ in eps_:
+                        try:
+                            transcript(n_, m_, k_)
+                        except Exception as e:  # noqa: BLE001
+                            log("pre-transcript error", n_, m_, str(e)[:160])
+                _pre[:] = [threading.Thread(target=pre, args=(sorted(known), key), daemon=True)]
+                _pre[0].start()
         for n, m in sorted(known):
             for sub in ("1", "8"):  # 8 = תגובה אחרי תשובה (תמיד בודקים - שמאזין לא ייתקע בהמתנה)
                 _, _, files = listing(base(n, m) + "/" + sub)
