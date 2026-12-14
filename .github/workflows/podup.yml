@@ -1,5 +1,5 @@
 name: podup
-# (14/12) פרק פודקאסט ידני -> שלוחה 3/N, עם הקראת כותרת לפניו. payload: src, folder (/3/1), title, keep
+# (14/12) פרק פודקאסט ידני -> שלוחה 3/N, עם הקראת כותרת לפניו. payload: src, folder (/3/N או /3/N/M = פרק בשלוחה משלו + תפריט כותרות), title, mtitle, pname, keep, menu_only
 on:
   repository_dispatch:
     types: [podup]
@@ -21,3 +21,6 @@ jobs:
           FOLDER: ${{ github.event.client_payload.folder }}
           TITLE: ${{ github.event.client_payload.title }}
           KEEP: ${{ github.event.client_payload.keep }}
+          MTITLE: ${{ github.event.client_payload.mtitle }}
+          PNAME: ${{ github.event.client_payload.pname }}
+          MENU_ONLY: ${{ github.event.client_payload.menu_only }}
