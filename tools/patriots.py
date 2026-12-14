@@ -230,9 +230,24 @@ try:
 except Exception:  # noqa: BLE001
     _dur = 0
 BR = "16k" if _dur > 3 * 3600 else "24k"
+if intro:  # (14/12) שירות ההקראה של מיקרוסופט מנתק לפעמים (ConnectionClosedBeforeAudio) - 3 ניסיונות, ואם לא - בלי הקראה
+    import time
+    _ok = False
+    for _i, _wait in enumerate((0, 15, 45)):
+        time.sleep(_wait)
+        try:
+            _ok = subprocess.run(["edge-tts", "--voice", os.environ.get("NEWS_VOICE", "he-IL-AvriNeural"), "--rate=+0%", "--text", intro + ".",
+                                  "--write-media", "/tmp/intro.mp3"], timeout=120).returncode == 0 \
+                and os.path.exists("/tmp/intro.mp3") and os.path.getsize("/tmp/intro.mp3") > 1000
+        except subprocess.TimeoutExpired:
+            _ok = False
+        if _ok:
+            break
+        print(f"::notice title={LABEL} tts retry::ההקראה נכשלה (ניסיון {_i + 1}/3)", flush=True)
+    if not _ok:
+        print(f"::warning title={LABEL} tts::ההקראה נכשלה 3 פעמים - עולה בלי כותרת מוקראת")
+        intro = ""
 if intro:  # קריין הקו (רמי) אומר את שם הפרשה, הפסקה קצרה, ואז הדרשה
-    subprocess.run(["edge-tts", "--voice", os.environ.get("NEWS_VOICE", "he-IL-AvriNeural"), "--rate=+0%", "--text", intro + ".",
-                    "--write-media", "/tmp/intro.mp3"], check=True, timeout=120)
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/intro.mp3", "-f", "lavfi", "-t", "0.7", "-i", "anullsrc=r=16000:cl=mono",
                     "-i", "/tmp/raw", "-filter_complex",
                     "[0:a]aresample=16000,aformat=channel_layouts=mono[a];[1:a]aformat=channel_layouts=mono[b];"
