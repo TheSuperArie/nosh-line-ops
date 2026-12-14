@@ -1,4 +1,4 @@
-"""שידור חי (מדומה) של ערוץ כנסת לשלוחה 3 - רץ בשרת, בלי רישום שידור אצל ימות.
+"""שידור חי (מדומה) של ערוץ כנסת לשלוחה 4/3 (נסתרת) - רץ בשרת, בלי רישום שידור אצל ימות.
 ffmpeg מקליט את שידור ה-HLS של הערוץ (שמע בלבד) בקטעים של CHUNK דקות מיושרים לשעון,
 וכל קטע שנגמר עולה לשלוחת playdir_time בשם YYMMDDHHMM = הזמן שבו הוא יתנגן
 (סוף הקטע + LEAD דקות). כך המאזין שומע את הערוץ ברצף, באיחור של בערך CHUNK+LEAD דקות.
@@ -16,7 +16,7 @@ DIR = os.path.dirname(os.path.abspath(__file__))
 SEG = os.path.join(DIR, "knesset_seg")
 IL = ZoneInfo("Asia/Jerusalem")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
-FOLDER = os.environ.get("KNESSET_EXT", "/3")
+FOLDER = os.environ.get("KNESSET_EXT", "/4/3")  # (14/12) עבר מ-3 (שם עכשיו פודקאסטים) ל-4/3 נסתר
 CHUNK = int(os.environ.get("KNESSET_CHUNK", "2"))  # דקות בכל קובץ
 LEAD = int(os.environ.get("KNESSET_LEAD", "1"))  # מרווח ביטחון להעלאה
 SOURCES = [

@@ -1,0 +1,23 @@
+name: podup
+# (14/12) פרק פודקאסט ידני -> שלוחה 3/N, עם הקראת כותרת לפניו. payload: src, folder (/3/1), title, keep
+on:
+  repository_dispatch:
+    types: [podup]
+concurrency: podup
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -qq update > /dev/null || true
+          sudo apt-get -qq install -y --fix-missing ffmpeg > /dev/null
+          pip install -q edge-tts
+          python3 tools/podup.py
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          SRC: ${{ github.event.client_payload.src }}
+          FOLDER: ${{ github.event.client_payload.folder }}
+          TITLE: ${{ github.event.client_payload.title }}
+          KEEP: ${{ github.event.client_payload.keep }}
