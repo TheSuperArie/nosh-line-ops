@@ -23,13 +23,18 @@ if not (SRC and re.fullmatch(r"/3/\d", FOLDER)):
     sys.exit(f"חסר SRC או FOLDER לא תקין ({FOLDER!r})")
 url = SRC if SRC.startswith("http") else "https://raw.githubusercontent.com/TheSuperArie/nosh-line-ops/podin/" + urllib.parse.quote(SRC)
 subprocess.run(["curl", "-fsSL", "-m", "900", "-o", "/tmp/raw", url], check=True)
-dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "/tmp/raw"],
-                           capture_output=True, text=True).stdout.strip() or 0)
+try:
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "/tmp/raw"],
+                               capture_output=True, text=True).stdout.strip() or 0)
+except ValueError:
+    dur = 0
 if dur < 5:
     sys.exit("הקובץ שהורד אינו שמע תקין")
 BR = "16k" if dur > 3 * 3600 else "24k"
 if TITLE:
-    t = re.sub(r"\s+", " ", TITLE).strip()
+    t = re.sub(r"\s+", " ", TITLE).strip().rstrip(".")
+    m = max(1, round(dur / 60))  # (14/12) גם אורך הפרק לפני הפרק
+    t += ". אורך הפרק: " + ("דקה אחת" if m == 1 else f"{m} דקות")
     subprocess.run(["edge-tts", "--voice", VOICE, "--rate=+0%", "--text", t.rstrip(".") + ".", "--write-media", "/tmp/intro.mp3"],
                    check=True, timeout=120)
     if os.path.getsize("/tmp/intro.mp3") < 2000:
