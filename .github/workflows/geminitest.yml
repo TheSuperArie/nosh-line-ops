@@ -16,13 +16,20 @@ jobs:
                   print(name, "empty"); continue
               shape = ("starts AIza" if k.startswith("AIza") else "starts " + k[:2] + "..") + f", {len(k)} chars, has space: {' ' in k}, has '=': {'=' in k}"
               body = json.dumps({"contents": [{"parts": [{"text": "ענה במילה אחת: שלום"}]}]}).encode()
-              req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={k}", data=body, headers={"Content-Type": "application/json"})
-              try:
-                  r = json.loads(urllib.request.urlopen(req, timeout=60).read())
-                  print(name, shape, "OK:", r["candidates"][0]["content"]["parts"][0]["text"][:40])
-              except Exception as e:
-                  msg = e.read().decode()[:200] if hasattr(e, "read") else str(e)
-                  print(name, shape, "FAIL:", msg.replace(k, "***"))
+              U = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+              for how, url, hd in (("param", U + "?key=" + k, {}), ("x-goog-api-key", U, {"x-goog-api-key": k}),
+                                   ("bearer", U, {"Authorization": "Bearer " + k})):
+                  req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **hd})
+                  try:
+                      r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+                      print(name, shape, how, "OK:", r["candidates"][0]["content"]["parts"][0]["text"][:40])
+                  except Exception as e:
+                      msg = e.read().decode() if hasattr(e, "read") else str(e)
+                      try:
+                          msg = json.loads(msg)["error"]; msg = f"{msg.get('code')} {msg.get('status')} {msg.get('message')}"[:220]
+                      except Exception:
+                          msg = msg[:220]
+                      print(name, shape, how, "FAIL:", msg.replace(k, "***").replace(chr(10), " "))
           PY
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
