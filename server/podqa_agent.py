@@ -307,6 +307,12 @@ while True:
                     known.add((n, m))
             key = gemini_key() or key
             last_scan = time.time()
+            if key:  # תמלול מראש לכל פרק, כדי שגם השאלה הראשונה על פרק תיענה מהר
+                for n, m in sorted(known):
+                    try:
+                        transcript(n, m, key)
+                    except Exception as e:  # noqa: BLE001
+                        log("pre-transcript error", n, m, str(e)[:120])
         for n, m in sorted(known):
             _, _, files = listing(base(n, m) + "/1")
             for rec in [f for f in files if re.match(r"^\d{3}\.wav$", f)]:
