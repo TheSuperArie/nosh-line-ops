@@ -96,7 +96,9 @@ if not MENU_ONLY:
         dirs, _ = listing(parent)
         if ep not in dirs:
             print("mkext", FOLDER, ym("UpdateExtension", path=f"ivr2:{FOLDER}", type="playfile").get("responseStatus"))
-        ym("UploadTextFile", what=f"ivr2:{FOLDER}/ext.ini", contents=f"type=playfile\ntitle={(MTITLE or TITLE)[:60]}\n{KEYS}")
+        qa = f"/3/9/{parent[-1]}{ep}/1"  # (14/12) מקש 8 = שאלה על הפרק (server/podqa_agent.py בונה את שלוחות השאלה)
+        ini = f"type=playfile\ntitle={(MTITLE or TITLE)[:60]}\n{KEYS}".replace("control_play8=noop", f"control_play8=go_to_folder\nplayfile_control_play_8_goto={qa}")
+        ym("UploadTextFile", what=f"ivr2:{FOLDER}/ext.ini", contents=ini)
     _, d = listing(FOLDER)
     nums = sorted(int(x.group(1)) for f in d.get("files") or [] if (x := re.match(r"^(\d{3})\.wav$", f.get("name", ""))))
     if ep:  # בשלוחת פרק יש קובץ אחד - העלאה חוזרת מחליפה אותו
@@ -133,7 +135,7 @@ if ep or MENU_ONLY:  # תפריט /3/N עם כותרות כל הפרקים
     ym("UploadTextFile", what=f"ivr2:{parent}/{RESUME}/ext.ini",
        contents=f"type=last_play\ntitle=חזרה למקום האחרון - {idx.get('_name') or 'פודקאסט'}\nlast_play_of={parent.strip('/')}")
     text = ((idx.get("_name") or "פודקאסט") + ". " + " ".join(f"לפרק {ep_no(k)}, {idx[k]}, הקישו {k}." for k in eps)
-            + f" לחזרה למקום שבו הפסקתם בסדרה הזו, הקישו {RESUME}. לחזרה הקישו כוכבית.")
+            + f" לחזרה למקום שבו הפסקתם בסדרה הזו, הקישו {RESUME}. בזמן ההאזנה לפרק, הקישו 8 כדי לשאול שאלה על הפרק. לחזרה הקישו כוכבית.")
     tts(text, "/tmp/menu.mp3")
     upload(f"{parent}/M1000.wav", "/tmp/menu.mp3")
     print(f"::notice title=PODMENU::{parent} {text}")

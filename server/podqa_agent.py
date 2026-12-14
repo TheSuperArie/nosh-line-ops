@@ -1,0 +1,304 @@
+"""שאלות תוך כדי פרק פודקאסט (שלוחה 3) - 14/12/2026.
+באמצע פרק מקישים 8 -> מקליטים שאלה בקול -> הסוכן שולח ל-Gemini את ההקלטה + תמלול הפרק -> התשובה מוקראת (אברי)
+-> ממשיכים בפרק מאותו מקום (last_play של שלוחת הפרק).
+
+מבנה לכל פרק /3/N/M (נוצר ומתוחזק כאן אוטומטית, כולל פרקים חדשים):
+  בפרק עצמו: control_play8=go_to_folder -> B/1   (B = /3/9/NM, תיקייה נסתרת)
+  B/1 הקלטה (סולמית לסיום) -> B/5 "השאלה התקבלה..." -> B/3 צלילי המתנה -> B/2 התשובה (אם עוד אין - חזרה ל-B/3)
+  B/2 בסוף -> B/4 = חזרה למקום שבו עצרו בפרק (last_play_of=3/N/M).
+תמלול כל פרק נשמר פעם אחת ב-ivr2:/AgentCode/podtx_N_M.txt. המפתח של Gemini: ivr2:/AgentCode/gemini.txt (מסוד GEMINI_API_KEY).
+בשבת לא רץ (מנהל הסוכנים עוצר). לא נכתבים ללוג מספרי טלפון או תוכן השאלות."""
+import asyncio, base64, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, uuid
+from datetime import datetime
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # פייתון 3.8
+    from backports.zoneinfo import ZoneInfo
+
+API = "https://www.call2all.co.il/ym/api/"
+KEY = os.environ.get("YM_TOKEN", "").strip().strip("'\"").strip()
+IL = ZoneInfo("Asia/Jerusalem")
+VOICE = os.environ.get("NEWS_VOICE") or "he-IL-AvriNeural"
+MODEL = os.environ.get("PODQA_MODEL") or "gemini-2.5-flash"
+SERIES = ["1", "2", "3"]   # 3/1 שונות, 3/2 בינה מלאכותית, 3/3 כושר
+RESUME = "5"               # מקש 5 בסדרה = חזרה למקום האחרון (לא פרק)
+EVERY = 6                  # שניות בין בדיקות הקלטה
+HERE = os.path.dirname(os.path.abspath(__file__))
+KEYS = ("control_play1=seconds_minus\ncontrol_play3=seconds_plus\ncontrol_play7=minut_minus\ncontrol_play9=minut_plus\n"
+        "control_play5=wait\ncontrol_play0=root\ncontrol_play2=noop\ncontrol_play4=noop\ncontrol_play6=noop\ncontrol_play8=noop\nplay_beep=no")
+GOT_IT = "השאלה התקבלה. מחפש תשובה בפרק, זה ייקח כמה שניות."
+SYSTEM = """אתה עונה בטלפון לשאלות של מאזינים לפרק פודקאסט בקו של קהילה חרדית. מצורפים תמלול הפרק והקלטת השאלה של המאזין.
+החזר JSON בלבד: {"question": "השאלה כפי שהבנת אותה, משפט קצר", "answer": "התשובה"}.
+כללים לתשובה: עברית פשוטה ומדוברת, שתוקרא בקול - בלי רשימות, כוכביות, סימני עיצוב או קישורים. עד 5 משפטים קצרים.
+לענות לפי מה שנאמר בפרק, ואם צריך - ידע כללי פשוט על אותו נושא. אם השאלה לא ברורה או לא נשמעה - לבקש בנימוס לשאול שוב.
+לשאלה שאינה קשורה לנושא הפרק - לומר בנימוס שאפשר לשאול כאן רק על הפרק.
+שפה נקייה ומכובדת. בענייני בריאות - מידע כללי בלבד, ולהמליץ להתייעץ עם רופא כשיש בעיה אישית.
+לא לעסוק בנושאים שאינם מתאימים לקהל חרדי (תרבות פופולרית, ספורט, דתות אחרות, צניעות ועוד) - במקרה כזה להחזיר את השיחה לנושא הפרק."""
+
+
+def log(*a):
+    print(datetime.now(IL).strftime("%d/%m %H:%M:%S"), "[podqa]", *a, flush=True)
+
+
+def ym(name, **p):
+    p["token"] = KEY
+    req = urllib.request.Request(API + name, data=urllib.parse.urlencode(p).encode())
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def text(path):
+    try:
+        return ym("GetTextFile", what=path).get("contents") or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def download(path):
+    q = urllib.parse.urlencode({"token": KEY, "path": path})
+    with urllib.request.urlopen(API + "DownloadFile?" + q, timeout=180) as r:
+        d = r.read()
+    if d[:1] == b"{" and b"responseStatus" in d[:200]:
+        raise RuntimeError(d[:150].decode("utf-8", "replace"))
+    return d
+
+
+def upload_audio(path, data, name="a.mp3"):
+    b = "----nosh" + uuid.uuid4().hex
+    parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+             for k, v in (("token", KEY), ("path", path), ("convertAudio", "1"))]
+    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+                 + data + b"\r\n")
+    parts.append(f"--{b}--\r\n".encode())
+    req = urllib.request.Request(API + "UploadFile", data=b"".join(parts), headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def listing(path):
+    d = ym("GetIVR2Dir", path="ivr2:" + path)
+    if d.get("responseStatus") != "OK":
+        return None, [], []
+    return d, [x.get("name") for x in d.get("dirs") or []], [x.get("name") for x in (d.get("files") or []) + (d.get("ini") or [])]
+
+
+# ---------- הקראה ----------
+_tts = None
+
+
+def render(t):
+    global _tts
+    if _tts is None:
+        try:
+            import edge_tts
+        except ImportError:
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts"], capture_output=True, timeout=600)
+            import importlib, site
+            importlib.invalidate_caches()
+            for d in site.getsitepackages() + [site.getusersitepackages()]:
+                if d not in sys.path:
+                    sys.path.append(d)
+            import edge_tts
+        _tts = edge_tts
+    p = os.path.join(tempfile.gettempdir(), f"podqa_{uuid.uuid4().hex}.mp3")
+    try:
+        asyncio.run(asyncio.wait_for(_tts.Communicate(t, VOICE, rate="+0%").save(p), 90))
+        data = open(p, "rb").read()
+        return data if len(data) > 1000 else None
+    finally:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+
+def ffmpeg():
+    """ffmpeg סטטי בתיקיית הסוכנים (אותו אחד של סוכן הרדיו/המבזקים; מוריד אם חסר)."""
+    import io, platform, stat, tarfile
+    ff = os.path.join(HERE, "bin", "ffmpeg")
+    if not os.path.exists(ff):
+        os.makedirs(os.path.dirname(ff), exist_ok=True)
+        arm = "aarch64" in platform.machine() or "arm" in platform.machine()
+        t = subprocess.run(["curl", "-sSL", "-m", "600", "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-"
+                            + ("arm64" if arm else "amd64") + "-static.tar.xz"], capture_output=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(t), mode="r:xz") as tf:
+            mb = next(x for x in tf.getmembers() if x.name.endswith("/ffmpeg"))
+            open(ff, "wb").write(tf.extractfile(mb).read())
+        os.chmod(ff, os.stat(ff).st_mode | stat.S_IEXEC)
+    return ff
+
+
+def to_mp3(data, kbps="16k"):
+    src = os.path.join(tempfile.gettempdir(), f"podqa_{uuid.uuid4().hex}.wav")
+    dst = src[:-4] + ".mp3"
+    open(src, "wb").write(data)
+    try:
+        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", src, "-ac", "1", "-ar", "16000", "-b:a", kbps, dst],
+                       check=True, timeout=600, capture_output=True)
+        return open(dst, "rb").read()
+    finally:
+        for f in (src, dst):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+
+# ---------- Gemini ----------
+def gemini_key():
+    try:
+        d = download("ivr2:/AgentCode/gemini.txt")
+    except Exception:  # noqa: BLE001
+        return ""
+    if d.startswith(b"B64:"):
+        d = base64.b64decode(d[4:])
+    return d.decode().strip()
+
+
+def gemini(parts, key, json_out=False, max_tokens=8192):
+    body = {"contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": max_tokens,
+                                 **({"responseMimeType": "application/json"} if json_out else {})}}
+    f = os.path.join(tempfile.gettempdir(), f"podqa_{uuid.uuid4().hex}.json")
+    json.dump(body, open(f, "w"))
+    try:  # curl - בשרת הזה ה-ssl של פייתון לא תמיד עובד
+        out = subprocess.run(["curl", "-sS", "-m", "240", "-H", "Content-Type: application/json", "--data-binary", "@" + f,
+                              f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={key}"],
+                             capture_output=True, text=True).stdout
+    finally:
+        os.remove(f)
+    r = json.loads(out or "{}")
+    if "error" in r:
+        raise RuntimeError("gemini: " + str(r["error"].get("message"))[:150])
+    return "".join(p.get("text", "") for p in r["candidates"][0]["content"]["parts"])
+
+
+def transcript(n, m, key):
+    path = f"ivr2:/AgentCode/podtx_{n}_{m}.txt"
+    t = text(path)
+    if len(t) > 200:
+        return t
+    d, _, files = listing(f"/3/{n}/{m}")
+    wav = next((f for f in sorted(files) if re.match(r"^\d{3}\.wav$", f)), None)
+    if not wav:
+        return ""
+    log("transcribing", n, m)
+    audio = to_mp3(download(f"ivr2:/3/{n}/{m}/{wav}"))
+    t = gemini([{"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(audio).decode()}},
+                {"text": "תמלל את הפרק הזה בעברית, מילה במילה ככל האפשר, בלי הערות."}], key)
+    if len(t) > 200:
+        ym("UploadTextFile", what=path, contents=t)
+        log("transcript saved", n, m, len(t))
+    return t
+
+
+# ---------- מבנה השלוחות ----------
+def base(n, m):
+    return f"/3/9/{n}{m}"
+
+
+_assets = {}
+
+
+def asset(name):
+    if name not in _assets:
+        _assets[name] = download("ivr2:/7/4/000.wav") if name == "blips" else render(GOT_IT)
+    return _assets[name]
+
+
+def provision(n, m):
+    """יוצר את שלוחות השאלה של פרק ומפעיל את מקש 8 בפרק."""
+    b = base(n, m)
+    exts = [(b + "/1", "record", f"type=record\ntitle=שאלה על פרק {n}/{m}\nfolder_move=this_folder\nrecord_title=no\nsay_record_number=no\n"
+                                  f"set_record_name=no\nsay_record_menu=no\nemeil_send=cancel\nrecord_ok=#\noption_record=3-1-20\nrecord_end_goto={b}/5"),
+            (b + "/5", "playfile", f"type=playfile\ntitle=השאלה התקבלה\nstart=min\nplayfile_end_goto={b}/3\nplayfile_error_goto={b}/3\nplay_beep=no"),
+            (b + "/3", "playfile", f"type=playfile\ntitle=המתנה לתשובה\nstart=min\nplayfile_end_goto={b}/2\nplayfile_error_goto={b}/2\nplay_beep=no"),
+            (b + "/2", "playfile", f"type=playfile\ntitle=תשובה\nstart=min\nplayfile_end_goto={b}/4\nplayfile_error_goto={b}/3\n{KEYS}"),
+            (b + "/4", "last_play", f"type=last_play\ntitle=חזרה לפרק {n}/{m}\nlast_play_of=3/{n}/{m}")]
+    if "/3/9" not in _made:
+        if "9" not in (listing("/3")[1] or []):
+            ym("UpdateExtension", path="ivr2:/3/9", type="menu")
+        ym("UploadTextFile", what="ivr2:/3/9/ext.ini", contents="type=menu\ntitle=שאלות על פרקים (נסתר)")
+        _made.add("/3/9")
+    _, have, _ = listing("/3/9")
+    if f"{n}{m}" not in (have or []):
+        ym("UpdateExtension", path=f"ivr2:{b}", type="menu")
+    ym("UploadTextFile", what=f"ivr2:{b}/ext.ini", contents=f"type=menu\ntitle=שאלות על פרק {n}/{m}")
+    _, sub, _ = listing(b)
+    for path, typ, ini in exts:
+        if path.rsplit("/", 1)[1] not in (sub or []):
+            ym("UpdateExtension", path=f"ivr2:{path}", type=typ)
+        ym("UploadTextFile", what=f"ivr2:{path}/ext.ini", contents=ini)
+    upload_audio(f"ivr2:{b}/3/000.wav", asset("blips"), "b.wav")
+    got = asset("got")
+    if got:
+        upload_audio(f"ivr2:{b}/5/000.wav", got)
+    # מקש 8 בפרק -> הקלטת שאלה
+    ini = text(f"ivr2:/3/{n}/{m}/ext.ini")
+    if ini:
+        lines = [ln for ln in ini.splitlines() if not ln.startswith(("control_play8=", "playfile_control_play_8_goto="))]
+        lines += ["control_play8=go_to_folder", f"playfile_control_play_8_goto={b}/1"]
+        ym("UploadTextFile", what=f"ivr2:/3/{n}/{m}/ext.ini", contents="\n".join(lines))
+    log("provisioned", b)
+
+
+_made = set()
+
+
+def episodes():
+    out = []
+    for n in SERIES:
+        _, dirs, _ = listing(f"/3/{n}")
+        out += [(n, m) for m in sorted(dirs or []) if m.isdigit() and m != RESUME]
+    return out
+
+
+def answer(n, m, rec, key):
+    b = base(n, m)
+    _, _, old = listing(b + "/2")
+    for f in old:
+        if f.endswith(".wav"):
+            ym("FileAction", action="delete", what=f"ivr2:{b}/2/{f}")
+    if not key:
+        say = "שירות השאלות עוד לא הופעל. חוזרים לפרק."
+    else:
+        try:
+            q = to_mp3(download(f"ivr2:{b}/1/{rec}"), "24k")
+            tx = transcript(n, m, key)
+            raw = gemini([{"text": SYSTEM + "\n\nתמלול הפרק:\n" + (tx[:120000] or "(אין תמלול)")},
+                          {"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(q).decode()}},
+                          {"text": "זו השאלה של המאזין. החזר JSON כמו שנאמר."}], key, json_out=True, max_tokens=1024)
+            j = json.loads(re.sub(r"^```(json)?|```$", "", raw.strip()))
+            qa, ans = str(j.get("question") or "").strip(), str(j.get("answer") or "").strip()
+            ans = re.sub(r"[*#_`>]", "", ans)
+            say = (f"שאלתם: {qa}. " if qa else "") + ans + " חוזרים לפרק."
+        except Exception as e:  # noqa: BLE001
+            log("answer error", str(e)[:200])
+            say = "סליחה, לא הצלחתי למצוא תשובה כרגע. אפשר לנסות שוב מאוחר יותר. חוזרים לפרק."
+    audio = render(say)
+    if audio:
+        upload_audio(f"ivr2:{b}/2/000.wav", audio)
+    log("answered", b, len(say), "chars")
+
+
+key = gemini_key()
+log("started", "gemini key", "yes" if key else "NO")
+known, last_scan = set(), 0
+while True:
+    try:
+        if time.time() - last_scan > 600:  # פרקים חדשים -> מקש 8 ושלוחות שאלה
+            eps = episodes()
+            for n, m in eps:
+                if (n, m) not in known:
+                    provision(n, m)
+                    known.add((n, m))
+            key = gemini_key() or key
+            last_scan = time.time()
+        for n, m in sorted(known):
+            _, _, files = listing(base(n, m) + "/1")
+            for rec in [f for f in files if re.match(r"^\d{3}\.wav$", f)]:
+                answer(n, m, rec, key)
+                ym("FileAction", action="delete", what=f"ivr2:{base(n, m)}/1/{rec}")
+    except Exception as e:  # noqa: BLE001
+        log("error", str(e)[:200])
+    time.sleep(EVERY)

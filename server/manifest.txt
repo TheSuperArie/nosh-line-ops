@@ -15,3 +15,4 @@ editions_agent
 c14rec_agent
 knesset_web_agent
 psearch_agent
+podqa_agent
