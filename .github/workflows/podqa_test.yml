@@ -1,0 +1,17 @@
+name: podqa_test
+# (14/12) בדיקה: מקליט "שאלה" בקול מחשב לשלוחת השאלה של פרק (payload: folder=/3/9/32/1, q=טקסט)
+on:
+  repository_dispatch:
+    types: [podqa_test]
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install -q edge-tts
+          edge-tts --voice he-IL-AvriNeural --text "$Q" --write-media /tmp/q.mp3
+          curl -sS -F "token=$YM_TOKEN" -F "path=ivr2:$F/000.wav" -F convertAudio=1 -F "file=@/tmp/q.mp3;filename=q.mp3" https://www.call2all.co.il/ym/api/UploadFile | head -c 200
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          F: ${{ github.event.client_payload.folder }}
+          Q: ${{ github.event.client_payload.q }}
