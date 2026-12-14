@@ -191,6 +191,10 @@ for c in os.environ.get("INSPECT", "").split(";"):
         path, a, n = (c[6:].split("|") + ["0", "3000"])[:3]
         t = call("GetTextFile", what=path).get("contents") or ""
         print("CAT slice", path, len(t), repr(t[int(a):int(a) + int(n)]))
+    elif c.startswith("mask "):  # mask path|n - קובץ טקסט עם מספרים ארוכים (טלפונים) מוסתרים, n שורות ראשונות
+        path, _, n = c[5:].partition("|")
+        t = call("GetTextFile", what=path).get("contents") or ""
+        print("CAT mask", path, repr("\n".join(re.sub(r"\d{6,}", lambda m: "X" * (len(m.group()) - 3) + m.group()[-3:], ln) for ln in t.splitlines()[:int(n or 15)])))
     elif c.startswith("cat "):
         t = call("GetTextFile", what=c[4:])
         print("CAT", c[4:], t.get("responseStatus"), repr((t.get("contents") or t.get("message") or ""))[:400])
