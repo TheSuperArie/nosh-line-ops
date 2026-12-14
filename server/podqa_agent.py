@@ -1,9 +1,9 @@
 """שאלות תוך כדי פרק פודקאסט (שלוחה 3) - 14/12/2026.
-באמצע פרק מקישים 8 -> מקליטים שאלה בקול -> הסוכן שולח ל-Gemini את ההקלטה + תמלול הפרק -> התשובה מוקראת (אברי)
+באמצע פרק מקישים 0 -> מקליטים שאלה בקול -> הסוכן שולח ל-Gemini את ההקלטה + תמלול הפרק -> התשובה מוקראת (אברי)
 -> ממשיכים בפרק מאותו מקום (last_play של שלוחת הפרק).
 
 מבנה לכל פרק /3/N/M (נוצר ומתוחזק כאן אוטומטית, כולל פרקים חדשים):
-  בפרק עצמו: control_play8=go_to_folder -> B/1   (B = /3/9/NM, תיקייה נסתרת)
+  בפרק עצמו: control_play0=go_to_folder -> B/1   (B = /3/9/NM, תיקייה נסתרת)
   B/1 הקלטה (סולמית לסיום) -> B/5 "השאלה התקבלה..." -> B/3 צלילי המתנה -> B/2 התשובה (אם עוד אין - חזרה ל-B/3)
   B/2 בסוף -> B/4 = חזרה למקום שבו עצרו בפרק (last_play_of=3/N/M).
 תמלול כל פרק נשמר פעם אחת ב-ivr2:/AgentCode/podtx_N_M.txt. המפתח של Gemini: ivr2:/AgentCode/gemini.txt (מסוד GEMINI_API_KEY).
@@ -21,7 +21,7 @@ IL = ZoneInfo("Asia/Jerusalem")
 VOICE = os.environ.get("NEWS_VOICE") or "he-IL-AvriNeural"
 MODEL = os.environ.get("PODQA_MODEL") or "gemini-2.5-flash"
 SERIES = ["1", "2", "3"]   # 3/1 שונות, 3/2 בינה מלאכותית, 3/3 כושר
-RESUME = "5"               # מקש 5 בסדרה = חזרה למקום האחרון (לא פרק)
+
 EVERY = 6                  # שניות בין בדיקות הקלטה
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEYS = ("control_play1=seconds_minus\ncontrol_play3=seconds_plus\ncontrol_play7=minut_minus\ncontrol_play9=minut_plus\n"
@@ -233,11 +233,12 @@ def provision(n, m):
     got = asset("got")
     if got:
         upload_audio(f"ivr2:{b}/5/000.wav", got)
-    # מקש 8 בפרק -> הקלטת שאלה
+    # (15:46) בפרק: מקש 0 -> הקלטת שאלה, סולמית -> תפריט הסדרה, 8 לא פעיל
     ini = text(f"ivr2:/3/{n}/{m}/ext.ini")
     if ini:
-        lines = [ln for ln in ini.splitlines() if not ln.startswith(("control_play8=", "playfile_control_play_8_goto="))]
-        lines += ["control_play8=go_to_folder", f"playfile_control_play_8_goto={b}/1"]
+        drop = ("control_play8=", "playfile_control_play_8_goto=", "control_play0=", "playfile_control_play_0_goto=", "control_play#=")
+        lines = [ln for ln in ini.splitlines() if not ln.startswith(drop)]
+        lines += ["control_play8=noop", "control_play0=go_to_folder", f"playfile_control_play_0_goto={b}/1", "control_play#=return"]
         ym("UploadTextFile", what=f"ivr2:/3/{n}/{m}/ext.ini", contents="\n".join(lines))
     log("provisioned", b)
 
@@ -249,7 +250,9 @@ def episodes():
     out = []
     for n in SERIES:
         _, dirs, _ = listing(f"/3/{n}")
-        out += [(n, m) for m in sorted(dirs or []) if m.isdigit() and m != RESUME]
+        for m in sorted(d for d in (dirs or []) if d.isdigit()):
+            if "type=playfile" in text(f"ivr2:/3/{n}/{m}/ext.ini"):  # לא שלוחות חזרה (last_play) ישנות
+                out.append((n, m))
     return out
 
 

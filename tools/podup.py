@@ -25,11 +25,8 @@ KEYS = ("control_play1=seconds_minus\ncontrol_play3=seconds_plus\ncontrol_play7=
         "control_play5=wait\ncontrol_play4=next\ncontrol_play0=root\ncontrol_play2=noop\ncontrol_play8=noop\ncontrol_play6=plus\n"
         "play_beep=no\nlog_playback_play_stop=yes\nlog_playback_play_stop_month_save_root_log=yes\n"
         "save_last_play=yes\nlast_play_tfr=yes")  # (14/12) מיקום אחרון נשמר לכל פרק בנפרד + הצעה לחזור אליו בכניסה
-RESUME = "5"  # (14/12) מקש 5 בכל סדרה = חזרה למקום האחרון שהאזנתם בסדרה הזו (בנפרד משלוחה 5 של הקו). פרק 5 ומעלה = מקש אחד יותר
-
-
-def ep_no(k):  # מספר הפרק לפי מספר השלוחה (שלוחה 5 שמורה לחזרה)
-    return int(k) - 1 if int(k) > int(RESUME) else int(k)
+# (14/12 15:46) בתפריט סדרה: כוכבית = חזרה למקום האחרון בסדרה (תיקיית Star), סולמית = תפריט קודם (ברירת מחדל).
+# בתוך פרק: 0 = שאלה על הפרק, סולמית = חזרה לתפריט הסדרה.
 
 
 def ym(name, **p):
@@ -64,8 +61,6 @@ m = re.fullmatch(r"(/3/\d)(?:/(\d))?", FOLDER)
 if not m:
     sys.exit(f"FOLDER לא תקין ({FOLDER!r}) - רק /3/N או /3/N/M")
 parent, ep = m.group(1), m.group(2)
-if ep == RESUME:
-    sys.exit(f"שלוחה {FOLDER} שמורה לחזרה למקום האחרון - פרק 5 עולה לשלוחה 6, פרק 6 ל-7 וכו'")
 idx_path = "ivr2:/AgentCode/pod" + parent.replace("/", "_") + ".json"
 
 if not MENU_ONLY:
@@ -96,8 +91,9 @@ if not MENU_ONLY:
         dirs, _ = listing(parent)
         if ep not in dirs:
             print("mkext", FOLDER, ym("UpdateExtension", path=f"ivr2:{FOLDER}", type="playfile").get("responseStatus"))
-        qa = f"/3/9/{parent[-1]}{ep}/1"  # (14/12) מקש 8 = שאלה על הפרק (server/podqa_agent.py בונה את שלוחות השאלה)
-        ini = f"type=playfile\ntitle={(MTITLE or TITLE)[:60]}\n{KEYS}".replace("control_play8=noop", f"control_play8=go_to_folder\nplayfile_control_play_8_goto={qa}")
+        qa = f"/3/9/{parent[-1]}{ep}/1"  # (14/12) מקש 0 = שאלה על הפרק (server/podqa_agent.py בונה את שלוחות השאלה)
+        ini = (f"type=playfile\ntitle={(MTITLE or TITLE)[:60]}\n{KEYS}"
+               .replace("control_play0=root", f"control_play0=go_to_folder\nplayfile_control_play_0_goto={qa}") + "\ncontrol_play#=return")
         ym("UploadTextFile", what=f"ivr2:{FOLDER}/ext.ini", contents=ini)
     _, d = listing(FOLDER)
     nums = sorted(int(x.group(1)) for f in d.get("files") or [] if (x := re.match(r"^(\d{3})\.wav$", f.get("name", ""))))
@@ -124,18 +120,17 @@ if ep or MENU_ONLY:  # תפריט /3/N עם כותרות כל הפרקים
     if PNAME:
         idx["_name"] = PNAME
     ym("UploadTextFile", what=idx_path, contents=json.dumps(idx, ensure_ascii=False))
-    ini = ym("GetTextFile", what=f"ivr2:{parent}/ext.ini").get("contents") or ""
-    if "type=menu" not in ini:
-        ym("UploadTextFile", what=f"ivr2:{parent}/ext.ini", contents=f"type=menu\ntitle={idx.get('_name') or 'פודקאסט'}")
-    eps = sorted((k for k in idx if k.isdigit() and k != RESUME), key=int)
-    # שלוחת חזרה למקום האחרון בסדרה (last_play שמחפש רק בשלוחות של הסדרה)
+    eps = sorted((k for k in idx if k.isdigit()), key=int)
+    # כוכבית בתפריט הסדרה = חזרה למקום האחרון בסדרה (תיקיית Star + star_extension=yes)
     dirs, _ = listing(parent)
-    if RESUME not in dirs:
-        print("mkext", parent + "/" + RESUME, ym("UpdateExtension", path=f"ivr2:{parent}/{RESUME}", type="last_play").get("responseStatus"))
-    ym("UploadTextFile", what=f"ivr2:{parent}/{RESUME}/ext.ini",
+    if "Star" not in dirs:
+        print("mkext", parent + "/Star", ym("UpdateExtension", path=f"ivr2:{parent}/Star", type="last_play").get("responseStatus"))
+    ym("UploadTextFile", what=f"ivr2:{parent}/Star/ext.ini",
        contents=f"type=last_play\ntitle=חזרה למקום האחרון - {idx.get('_name') or 'פודקאסט'}\nlast_play_of={parent.strip('/')}")
-    text = ((idx.get("_name") or "פודקאסט") + ". " + " ".join(f"לפרק {ep_no(k)}, {idx[k]}, הקישו {k}." for k in eps)
-            + f" לחזרה למקום שבו הפסקתם בסדרה הזו, הקישו {RESUME}. בזמן ההאזנה לפרק, הקישו 8 כדי לשאול שאלה על הפרק. לחזרה הקישו כוכבית.")
+    ym("UploadTextFile", what=f"ivr2:{parent}/ext.ini", contents=f"type=menu\ntitle={idx.get('_name') or 'פודקאסט'}\nstar_extension=yes")
+    text = ((idx.get("_name") or "פודקאסט") + ". " + " ".join(f"לפרק {k}, {idx[k]}, הקישו {k}." for k in eps)
+            + " לחזרה למקום שבו הפסקתם, הקישו כוכבית. בזמן ההאזנה לפרק, הקישו 0 כדי לשאול שאלה על הפרק."
+            + " לתפריט הקודם, הקישו סולמית.")
     tts(text, "/tmp/menu.mp3")
     upload(f"{parent}/M1000.wav", "/tmp/menu.mp3")
     print(f"::notice title=PODMENU::{parent} {text}")
