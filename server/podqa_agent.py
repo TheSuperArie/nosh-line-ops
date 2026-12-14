@@ -20,7 +20,8 @@ API = "https://www.call2all.co.il/ym/api/"
 KEY = os.environ.get("YM_TOKEN", "").strip().strip("'\"").strip()
 IL = ZoneInfo("Asia/Jerusalem")
 VOICE = os.environ.get("NEWS_VOICE") or "he-IL-AvriNeural"
-MODEL = os.environ.get("PODQA_MODEL") or "gemini-3.5-flash-lite"  # (14/12) 2.5-flash כבר לא זמין למפתחות חדשים
+MODELS = [os.environ.get("PODQA_MODEL") or "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash"]  # (14/12) גיבוי כשמודל עמוס
+MODEL = MODELS[0]  # (14/12) 2.5-flash כבר לא זמין למפתחות חדשים
 SERIES = ["1", "2", "3"]   # 3/1 שונות, 3/2 בינה מלאכותית, 3/3 כושר
 
 EVERY = 5                  # שניות בין בדיקות הקלטה
@@ -174,6 +175,19 @@ def gemini_key():
 
 
 def gemini(parts, key, json_out=False, max_tokens=8192):
+    """מנסה כל מודל ברשימה (עומס / תקלה זמנית -> המודל הבא)."""
+    err = None
+    for i, model in enumerate(MODELS):
+        try:
+            return _gemini(parts, key, json_out, max_tokens, model)
+        except Exception as e:  # noqa: BLE001
+            err = e
+            log("gemini", model, "failed:", str(e)[:90])
+            time.sleep(1 + i)
+    raise err
+
+
+def _gemini(parts, key, json_out, max_tokens, model):
     body = {"contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": 0.3, "maxOutputTokens": max_tokens,
                                  **({"responseMimeType": "application/json"} if json_out else {})}}
@@ -181,7 +195,7 @@ def gemini(parts, key, json_out=False, max_tokens=8192):
     json.dump(body, open(f, "w"))
     try:  # curl - בשרת הזה ה-ssl של פייתון לא תמיד עובד
         out = subprocess.run(["curl", "-sS", "-m", "240", "-H", "Content-Type: application/json", "--data-binary", "@" + f,
-                              f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={key}"],
+                              f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"],
                              capture_output=True, text=True).stdout
     finally:
         os.remove(f)
