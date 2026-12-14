@@ -36,8 +36,18 @@ SYSTEM = """אתה עונה בטלפון לשאלות של מאזינים לפר
 לא לעסוק בנושאים שאינם מתאימים לקהל חרדי (תרבות פופולרית, ספורט, דתות אחרות, צניעות ועוד) - במקרה כזה להחזיר את השיחה לנושא הפרק."""
 
 
+_status = []
+
+
 def log(*a):
-    print(datetime.now(IL).strftime("%d/%m %H:%M:%S"), "[podqa]", *a, flush=True)
+    line = datetime.now(IL).strftime("%d/%m %H:%M:%S") + " " + " ".join(str(x) for x in a)
+    print(line.replace(" ", " [podqa] ", 1), flush=True)
+    _status.append(line)  # גם לקובץ סטטוס ב-ימות (בלי מספרי טלפון ובלי תוכן שאלות)
+    del _status[:-40]
+    try:
+        ym("UploadTextFile", what="ivr2:/AgentCode/podqa_status.txt", contents="\n".join(_status))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def ym(name, **p):
