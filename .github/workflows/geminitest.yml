@@ -10,6 +10,13 @@ jobs:
       - run: |
           python3 - <<'PY'
           import json, os, urllib.request
+          k0 = os.environ.get("GEMINI_API_KEY_2", "").strip()
+          if os.environ.get("LIST"):
+              r = json.loads(urllib.request.urlopen("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=" + k0, timeout=60).read())
+              for m in r.get("models", []):
+                  if "generateContent" in m.get("supportedGenerationMethods", []):
+                      print("MODEL", m["name"], m.get("inputTokenLimit"))
+              raise SystemExit
           for name in ("GEMINI_API_KEY_2", "GEMINI_API_2", "GEMINI_API_KEY"):
               k = os.environ.get(name, "").strip()
               if not k:
@@ -35,3 +42,4 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
           GEMINI_API_2: ${{ secrets.GEMINI_API_2 }}
+          LIST: ${{ github.event.client_payload.list }}
