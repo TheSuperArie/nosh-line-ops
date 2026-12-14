@@ -51,7 +51,7 @@ _status = []
 def log(*a):
     line = datetime.now(IL).strftime("%d/%m %H:%M:%S") + " " + " ".join(str(x) for x in a)
     print(line.replace(" ", " [podqa] ", 1), flush=True)
-    _status.append(re.sub(r"[&#%?=+]", " ", line))  # גם לקובץ סטטוס ב-ימות (בלי מספרי טלפון ובלי תוכן שאלות)
+    _status.append(re.sub(r"[^\w\s:./,-]", " ", line)[:150])  # תווים "מסוכנים" חתכו את קובץ הסטטוס ב-ימות  # גם לקובץ סטטוס ב-ימות (בלי מספרי טלפון ובלי תוכן שאלות)
     del _status[:-40]
     try:
         ym("UploadTextFile", what="ivr2:/AgentCode/podqa_status.txt", contents="\n".join(_status))
