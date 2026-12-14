@@ -19,7 +19,7 @@ API = "https://www.call2all.co.il/ym/api/"
 KEY = os.environ.get("YM_TOKEN", "").strip().strip("'\"").strip()
 IL = ZoneInfo("Asia/Jerusalem")
 VOICE = os.environ.get("NEWS_VOICE") or "he-IL-AvriNeural"
-MODEL = os.environ.get("PODQA_MODEL") or "gemini-2.5-flash"
+MODEL = os.environ.get("PODQA_MODEL") or "gemini-3.5-flash-lite"  # (14/12) 2.5-flash כבר לא זמין למפתחות חדשים
 SERIES = ["1", "2", "3"]   # 3/1 שונות, 3/2 בינה מלאכותית, 3/3 כושר
 
 EVERY = 6                  # שניות בין בדיקות הקלטה

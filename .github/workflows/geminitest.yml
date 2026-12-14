@@ -16,7 +16,7 @@ jobs:
                   print(name, "empty"); continue
               shape = ("starts AIza" if k.startswith("AIza") else "starts " + k[:2] + "..") + f", {len(k)} chars, has space: {' ' in k}, has '=': {'=' in k}"
               body = json.dumps({"contents": [{"parts": [{"text": "ענה במילה אחת: שלום"}]}]}).encode()
-              U = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+              U = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
               for how, url, hd in (("param", U + "?key=" + k, {}), ("x-goog-api-key", U, {"x-goog-api-key": k}),
                                    ("bearer", U, {"Authorization": "Bearer " + k})):
                   req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **hd})
