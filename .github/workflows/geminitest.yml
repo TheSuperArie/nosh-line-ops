@@ -1,0 +1,30 @@
+name: geminitest
+# (14/12) בדיקת מפתח Gemini (לא מדפיס את המפתח)
+on:
+  repository_dispatch:
+    types: [geminitest]
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          for name in ("GEMINI_API_KEY_2", "GEMINI_API_2", "GEMINI_API_KEY"):
+              k = os.environ.get(name, "").strip()
+              if not k:
+                  print(name, "empty"); continue
+              shape = ("starts AIza" if k.startswith("AIza") else "starts " + k[:2] + "..") + f", {len(k)} chars, has space: {' ' in k}, has '=': {'=' in k}"
+              body = json.dumps({"contents": [{"parts": [{"text": "ענה במילה אחת: שלום"}]}]}).encode()
+              req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={k}", data=body, headers={"Content-Type": "application/json"})
+              try:
+                  r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+                  print(name, shape, "OK:", r["candidates"][0]["content"]["parts"][0]["text"][:40])
+              except Exception as e:
+                  msg = e.read().decode()[:200] if hasattr(e, "read") else str(e)
+                  print(name, shape, "FAIL:", msg.replace(k, "***"))
+          PY
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_2: ${{ secrets.GEMINI_API_2 }}
