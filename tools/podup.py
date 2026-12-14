@@ -91,7 +91,7 @@ if not MENU_ONLY:
         dirs, _ = listing(parent)
         if ep not in dirs:
             print("mkext", FOLDER, ym("UpdateExtension", path=f"ivr2:{FOLDER}", type="playfile").get("responseStatus"))
-        qa = f"/3/9/{parent[-1]}{ep}/1"  # (14/12) מקש 0 = שאלה על הפרק (server/podqa_agent.py בונה את שלוחות השאלה)
+        qa = f"/3/9/{parent[-1]}{ep}/6"  # (14/12) מקש 0 = שאלה על הפרק (server/podqa_agent.py בונה את שלוחות השאלה)
         ini = (f"type=playfile\ntitle={(MTITLE or TITLE)[:60]}\n{KEYS}"
                .replace("control_play0=root", f"control_play0=go_to_folder\nplayfile_control_play_0_goto={qa}") + "\ncontrol_play#=return")
         ym("UploadTextFile", what=f"ivr2:{FOLDER}/ext.ini", contents=ini)

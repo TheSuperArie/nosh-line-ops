@@ -4,8 +4,9 @@
 
 מבנה לכל פרק /3/N/M (נוצר ומתוחזק כאן אוטומטית, כולל פרקים חדשים):
   בפרק עצמו: control_play0=go_to_folder -> B/1   (B = /3/9/NM, תיקייה נסתרת)
-  B/1 הקלטה (סולמית לסיום) -> B/5 "השאלה התקבלה..." -> B/3 צלילי המתנה -> B/2 התשובה (אם עוד אין - חזרה ל-B/3)
-  B/2 בסוף -> B/4 = חזרה למקום שבו עצרו בפרק (last_play_of=3/N/M).
+  0 בפרק -> B/6 "כן, מה לא ברור לך?" -> B/1 הקלטה (סולמית לסיום) -> B/5 "אני בודק את זה..." -> B/3 צלילים -> B/2 תשובה
+  B/2 בסוף -> B/7 "יש לך עוד שאלה...?" -> B/8 הקלטה -> B/3 -> B/2 (תשובת המשך, עם זיכרון השיחה של אותו מתקשר)
+  כשהמאזין אומר שהכל בסדר (או מקיש סולמית מיד) -> "מצוין, ממשיכים בפרק" -> B/4 = חזרה למקום שבו עצרו (last_play_of=3/N/M).
 תמלול כל פרק נשמר פעם אחת ב-ivr2:/AgentCode/podtx_N_M.txt. המפתח של Gemini: ivr2:/AgentCode/gemini.txt (מסוד GEMINI_API_KEY).
 בשבת לא רץ (מנהל הסוכנים עוצר). לא נכתבים ללוג מספרי טלפון או תוכן השאלות."""
 import asyncio, base64, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, uuid
@@ -22,13 +23,20 @@ VOICE = os.environ.get("NEWS_VOICE") or "he-IL-AvriNeural"
 MODEL = os.environ.get("PODQA_MODEL") or "gemini-3.5-flash-lite"  # (14/12) 2.5-flash כבר לא זמין למפתחות חדשים
 SERIES = ["1", "2", "3"]   # 3/1 שונות, 3/2 בינה מלאכותית, 3/3 כושר
 
-EVERY = 6                  # שניות בין בדיקות הקלטה
+EVERY = 5                  # שניות בין בדיקות הקלטה
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEYS = ("control_play1=seconds_minus\ncontrol_play3=seconds_plus\ncontrol_play7=minut_minus\ncontrol_play9=minut_plus\n"
         "control_play5=wait\ncontrol_play0=root\ncontrol_play2=noop\ncontrol_play4=noop\ncontrol_play6=noop\ncontrol_play8=noop\nplay_beep=no")
-GOT_IT = "השאלה התקבלה. מחפש תשובה בפרק, זה ייקח כמה שניות."
+# (14/12 16:08) הודעות השיחה
+ASK = "כן, מה לא ברור לך?"                     # מקש 0 בפרק -> B/6 -> הקלטה B/1
+GOT_IT = "אני בודק את זה, זה ייקח לי עד דקה."  # אחרי הקלטת שאלה -> B/5 -> צלילים B/3 -> תשובה B/2
+MORE = "יש לך עוד שאלה, או שמה שאמרתי לא היה ברור מספיק? אם הכל בסדר, תגיד הכל בסדר, ונמשיך בפרק."  # אחרי תשובה -> B/7 -> הקלטה B/8
+DONE = "מצוין, ממשיכים בפרק."
+HIST_MIN = 20  # דקות שבהן שאלות המשך של אותו מתקשר על אותו פרק זוכרות את השיחה
 SYSTEM = """אתה עונה בטלפון לשאלות של מאזינים לפרק פודקאסט בקו של קהילה חרדית. מצורפים תמלול הפרק והקלטת השאלה של המאזין.
-החזר JSON בלבד: {"question": "השאלה כפי שהבנת אותה, משפט קצר", "answer": "התשובה"}.
+החזר JSON בלבד: {"done": false, "question": "השאלה כפי שהבנת אותה, משפט קצר", "answer": "התשובה"}.
+אם זו תגובה אחרי תשובה קודמת והמאזין אומר שהכל ברור / הכל בסדר / אין לו עוד שאלות / תודה (או שההקלטה שקטה ואין בה בקשה) - החזר {"done": true, "question": "", "answer": ""}.
+אם יש שיחה קודמת - זו שאלת המשך: התייחס למה שכבר נאמר, ואם המאזין אומר שלא הבין - הסבר שוב בדרך פשוטה יותר ועם דוגמה.
 כללים לתשובה: עברית פשוטה ומדוברת, שתוקרא בקול - בלי רשימות, כוכביות, סימני עיצוב או קישורים. עד 5 משפטים קצרים.
 לענות לפי מה שנאמר בפרק, ואם צריך - ידע כללי פשוט על אותו נושא. אם השאלה לא ברורה או לא נשמעה - לבקש בנימוס לשאול שוב.
 לשאלה שאינה קשורה לנושא הפרק - לומר בנימוס שאפשר לשאול כאן רק על הפרק.
@@ -212,18 +220,23 @@ _assets = {}
 
 def asset(name):
     if name not in _assets:
-        _assets[name] = download("ivr2:/7/4/000.wav") if name == "blips" else render(GOT_IT)
+        _assets[name] = download("ivr2:/7/4/000.wav") if name == "blips" else render(
+            {"got": GOT_IT, "ask": ASK, "more": MORE}[name])
     return _assets[name]
 
 
 def provision(n, m):
     """יוצר את שלוחות השאלה של פרק ומפעיל את מקש 8 בפרק."""
     b = base(n, m)
-    exts = [(b + "/1", "record", f"type=record\ntitle=שאלה על פרק {n}/{m}\nfolder_move=this_folder\nrecord_title=no\nsay_record_number=no\n"
+    exts = [(b + "/6", "playfile", f"type=playfile\ntitle=מה לא ברור\nstart=min\nplayfile_end_goto={b}/1\nplayfile_error_goto={b}/1\nplay_beep=no"),
+            (b + "/7", "playfile", f"type=playfile\ntitle=עוד שאלה\nstart=min\nplayfile_end_goto={b}/8\nplayfile_error_goto={b}/8\nplay_beep=no"),
+            (b + "/8", "record", f"type=record\ntitle=שאלת המשך על פרק {n}/{m}\nfolder_move=this_folder\nrecord_title=no\nsay_record_number=no\n"
+                                  f"set_record_name=no\nsay_record_menu=no\nemeil_send=cancel\nrecord_ok=#\noption_record=3-1-20\nrecord_end_goto={b}/3"),
+            (b + "/1", "record", f"type=record\ntitle=שאלה על פרק {n}/{m}\nfolder_move=this_folder\nrecord_title=no\nsay_record_number=no\n"
                                   f"set_record_name=no\nsay_record_menu=no\nemeil_send=cancel\nrecord_ok=#\noption_record=3-1-20\nrecord_end_goto={b}/5"),
             (b + "/5", "playfile", f"type=playfile\ntitle=השאלה התקבלה\nstart=min\nplayfile_end_goto={b}/3\nplayfile_error_goto={b}/3\nplay_beep=no"),
             (b + "/3", "playfile", f"type=playfile\ntitle=המתנה לתשובה\nstart=min\nplayfile_end_goto={b}/2\nplayfile_error_goto={b}/2\nplay_beep=no"),
-            (b + "/2", "playfile", f"type=playfile\ntitle=תשובה\nstart=min\nplayfile_end_goto={b}/4\nplayfile_error_goto={b}/3\n{KEYS}"),
+            (b + "/2", "playfile", f"type=playfile\ntitle=תשובה\nstart=min\nplayfile_end_goto={b}/7\nplayfile_error_goto={b}/3\n{KEYS}"),
             (b + "/4", "last_play", f"type=last_play\ntitle=חזרה לפרק {n}/{m}\nlast_play_of=3/{n}/{m}")]
     if "/3/9" not in _made:
         if "9" not in (listing("/3")[1] or []):
@@ -240,15 +253,16 @@ def provision(n, m):
             ym("UpdateExtension", path=f"ivr2:{path}", type=typ)
         ym("UploadTextFile", what=f"ivr2:{path}/ext.ini", contents=ini)
     upload_audio(f"ivr2:{b}/3/000.wav", asset("blips"), "b.wav")
-    got = asset("got")
-    if got:
-        upload_audio(f"ivr2:{b}/5/000.wav", got)
+    for sub_, name in (("5", "got"), ("6", "ask"), ("7", "more")):
+        a = asset(name)
+        if a:
+            upload_audio(f"ivr2:{b}/{sub_}/000.wav", a)
     # (15:46) בפרק: מקש 0 -> הקלטת שאלה, סולמית -> תפריט הסדרה, 8 לא פעיל
     ini = text(f"ivr2:/3/{n}/{m}/ext.ini")
     if ini:
         drop = ("control_play8=", "playfile_control_play_8_goto=", "control_play0=", "playfile_control_play_0_goto=", "control_play#=")
         lines = [ln for ln in ini.splitlines() if not ln.startswith(drop)]
-        lines += ["control_play8=noop", "control_play0=go_to_folder", f"playfile_control_play_0_goto={b}/1", "control_play#=return"]
+        lines += ["control_play8=noop", "control_play0=go_to_folder", f"playfile_control_play_0_goto={b}/6", "control_play#=return"]
         ym("UploadTextFile", what=f"ivr2:/3/{n}/{m}/ext.ini", contents="\n".join(lines))
     log("provisioned", b)
 
@@ -266,32 +280,71 @@ def episodes():
     return out
 
 
-def answer(n, m, rec, key):
+def norm_phone(p):
+    p = re.sub(r"\D", "", p or "")
+    return "0" + p[3:] if p.startswith("972") else p
+
+
+def caller_of(folder, filenum):
+    """מי הקליט: השורה האחרונה ביומן ההקלטות של התיקייה עם אותו מספר קובץ (לא נכתב ללוג)."""
+    who = ""
+    for line in text(f"ivr2:{folder}/record_log.ymgr").splitlines():
+        f = dict(x.split("#", 1) for x in line.strip().split("%") if "#" in x)
+        if f.get("FileNumber") == filenum:
+            who = norm_phone(f.get("Phone"))
+    return who
+
+
+history = {}  # (n, m, phone) -> {"t": זמן, "qa": [(שאלה, תשובה)]}
+
+
+def answer(n, m, sub, rec, key):
+    """sub = "1" שאלה ראשונה (אחרי מקש 0), "8" תגובה/שאלת המשך אחרי תשובה."""
     b = base(n, m)
     _, _, old = listing(b + "/2")
     for f in old:
         if f.endswith(".wav"):
             ym("FileAction", action="delete", what=f"ivr2:{b}/2/{f}")
+    who = caller_of(f"{b}/{sub}", rec[:3]) or "?"
+    h = history.get((n, m, who))
+    if not h or time.time() - h["t"] > HIST_MIN * 60:
+        h = history[(n, m, who)] = {"t": time.time(), "qa": []}
+    done, say = False, ""
     if not key:
-        say = "שירות השאלות עוד לא הופעל. חוזרים לפרק."
+        done, say = True, "שירות השאלות עוד לא הופעל. ממשיכים בפרק."
     else:
         try:
-            q = to_mp3(download(f"ivr2:{b}/1/{rec}"), "24k")
-            tx = transcript(n, m, key)
-            raw = gemini([{"text": SYSTEM + "\n\nתמלול הפרק:\n" + (tx[:120000] or "(אין תמלול)")},
-                          {"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(q).decode()}},
-                          {"text": "זו השאלה של המאזין. החזר JSON כמו שנאמר."}], key, json_out=True, max_tokens=1024)
-            j = json.loads(re.sub(r"^```(json)?|```$", "", raw.strip()))
-            qa, ans = str(j.get("question") or "").strip(), str(j.get("answer") or "").strip()
-            ans = re.sub(r"[*#_`>]", "", ans)
-            say = (f"שאלתם: {qa}. " if qa else "") + ans + " חוזרים לפרק."
+            audio_q = download(f"ivr2:{b}/{sub}/{rec}")
+            if sub == "8" and len(audio_q) < 8000:  # כמעט בלי הקלטה (הקישו סולמית מיד) = הכל בסדר
+                done = True
+            else:
+                q = to_mp3(audio_q, "24k")
+                tx = transcript(n, m, key)
+                prev = "".join(f"\nשאלה: {x}\nתשובה: {y}" for x, y in h["qa"][-4:])
+                raw = gemini([{"text": SYSTEM + "\n\nתמלול הפרק:\n" + (tx[:120000] or "(אין תמלול)")
+                               + ("\n\nהשיחה עד עכשיו עם המאזין:" + prev if prev else "")},
+                              {"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(q).decode()}},
+                              {"text": ("זו תגובת המאזין אחרי התשובה האחרונה." if sub == "8" else "זו השאלה של המאזין.")
+                               + " החזר JSON כמו שנאמר."}], key, json_out=True, max_tokens=1024)
+                j = json.loads(re.sub(r"^```(json)?|```$", "", raw.strip()))
+                done = bool(j.get("done")) and sub == "8"
+                qa, ans = str(j.get("question") or "").strip(), re.sub(r"[*#_`>]", "", str(j.get("answer") or "").strip())
+                if not done:
+                    if not ans:
+                        ans = "לא שמעתי טוב את השאלה. אפשר לנסות לשאול שוב."
+                    h["qa"].append((qa, ans))
+                    say = (f"שאלת: {qa}. " if qa and sub == "1" else "") + ans
         except Exception as e:  # noqa: BLE001
             log("answer error", str(e)[:200])
-            say = "סליחה, לא הצלחתי למצוא תשובה כרגע. אפשר לנסות שוב מאוחר יותר. חוזרים לפרק."
-    audio = render(say)
+            done, say = True, "סליחה, לא הצלחתי למצוא תשובה כרגע. אפשר לנסות שוב מאוחר יותר. ממשיכים בפרק."
+    h["t"] = time.time()
+    # אחרי תשובה -> "יש לך עוד שאלה?" (B/7); כשהכל בסדר -> חזרה לפרק (B/4)
+    ym("UploadTextFile", what=f"ivr2:{b}/2/ext.ini",
+       contents=f"type=playfile\ntitle=תשובה\nstart=min\nplayfile_end_goto={b}/{'4' if done else '7'}\nplayfile_error_goto={b}/3\n{KEYS}")
+    audio = render(say or DONE)
     if audio:
         upload_audio(f"ivr2:{b}/2/000.wav", audio)
-    log("answered", b, len(say), "chars")
+    log("answered", b, "followup" if sub == "8" else "question", "done" if done else f"{len(say)} chars")
 
 
 key = gemini_key()
@@ -314,10 +367,11 @@ while True:
                     except Exception as e:  # noqa: BLE001
                         log("pre-transcript error", n, m, str(e)[:120])
         for n, m in sorted(known):
-            _, _, files = listing(base(n, m) + "/1")
-            for rec in [f for f in files if re.match(r"^\d{3}\.wav$", f)]:
-                answer(n, m, rec, key)
-                ym("FileAction", action="delete", what=f"ivr2:{base(n, m)}/1/{rec}")
+            for sub in ("1", "8"):  # 8 = תגובה אחרי תשובה (תמיד בודקים - שמאזין לא ייתקע בהמתנה)
+                _, _, files = listing(base(n, m) + "/" + sub)
+                for rec in [f for f in files if re.match(r"^\d{3}\.wav$", f)]:
+                    answer(n, m, sub, rec, key)
+                    ym("FileAction", action="delete", what=f"ivr2:{base(n, m)}/{sub}/{rec}")
     except Exception as e:  # noqa: BLE001
         log("error", str(e)[:200])
     time.sleep(EVERY)
