@@ -41,3 +41,7 @@ for nm in ("GetSession",):
         d = call(nm); print(nm, {k: v for k, v in d.items() if k not in ("token",) and not re.search(r"phone|mail|name", k, re.I)})
     except Exception as e:
         print(nm, "err", e)
+for f in (f"IncomingCount_{M}.ini", "LogCounters.ini"):
+    t = call("GetTextFile", what=f"ivr2:/Log/{f}").get("contents") or ""
+    t = re.sub(r"0\d{8,9}|972\d{8,9}", lambda m: "…" + m[0][-3:], t)  # בלי מספרי טלפון בלוג ציבורי
+    print("==", f, len(t), "chars"); print(t[:1500])
