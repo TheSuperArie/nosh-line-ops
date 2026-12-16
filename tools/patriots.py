@@ -169,9 +169,18 @@ if PLF and not TEST:  # רק דרשות מהפלייליסטים של הסדרה
 ok = False
 errs = []
 # קודם עם עוגיות, ואם יוטיוב חוסם (403) - גם בלי עוגיות
-for cookies, client in [(True, None), (True, "web_safari"), (True, "mweb"), (True, "tv"),
-                        (False, None), (False, "tv"), (False, "web_safari"), (False, "mweb"), (False, "tv_simply")]:
+ATTEMPTS = [(True, None), (True, "web_safari"), (True, "mweb"), (True, "tv"),
+            (False, None), (False, "tv"), (False, "web_safari"), (False, "mweb"), (False, "tv_simply")]
+# (16/12) סרטונים של ערוץ 14 חסומים מחוץ לישראל ("Video unavailable") - אם יש מנהרה לשרת בישראל, מנסים גם דרכה
+PROXY = os.environ.get("IL_PROXY", "")
+for cookies, client, proxy in [(c, k, "") for c, k in ATTEMPTS] + ([(True, None, PROXY), (True, "tv", PROXY), (False, None, PROXY)] if PROXY else []):
+    if proxy and ok:
+        break
+    if proxy and not all("unavailable" in e or "isn’t available" in e or "not available in your country" in e for e in errs[:len(ATTEMPTS)]):
+        break  # לא חסימה גאוגרפית - אין טעם במנהרה
     extra = ["--extractor-args", f"youtube:player_client={client}"] if client else []
+    if proxy:
+        extra += ["--proxy", proxy]
     if cookies:
         extra += ["--cookies", "/tmp/cookies.txt"]
     for f in ("/tmp/raw", "/tmp/meta.txt"):
@@ -182,10 +191,10 @@ for cookies, client in [(True, None), (True, "web_safari"), (True, "mweb"), (Tru
                         "--no-part", "--no-warnings", f"https://www.youtube.com/watch?v={vid}"], capture_output=True, text=True)
     if r.returncode == 0 and os.path.exists("/tmp/raw"):
         ok = True
-        print(f"::notice title={LABEL} client::{client or 'default'} cookies={cookies}")
+        print(f"::notice title={LABEL} client::{client or 'default'} cookies={cookies} proxy={'IL' if proxy else 'no'}")
         break
     errs.append((r.stderr or r.stdout).strip())
-    print(f"::warning title={LABEL} {client or 'default'} cookies={cookies}::{errs[-1][-300:]}")
+    print(f"::warning title={LABEL} {client or 'default'} cookies={cookies} proxy={'IL' if proxy else 'no'}::{errs[-1][-300:]}")
 GONE = ("Video unavailable", "Private video", "has been removed", "This video is no longer available")
 if not ok and errs and all(any(g in e for g in GONE) for e in errs):
     # (29/11) הסרטון נמחק/הוסתר - מסמנים כבוצע כדי שהשרת לא ינסה שוב, ויוצאים בלי כישלון (בלי מייל)

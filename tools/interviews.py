@@ -84,8 +84,13 @@ def candidates(today):
 
 def duration(vid):
     """(16/12) עם כמה לקוחות (כמו patriots.py) - בלקוח ברירת המחדל yt-dlp החזיר לפעמים כלום."""
-    for cookies, client in [(True, None), (True, "web_safari"), (True, "mweb"), (True, "tv"), (False, None), (False, "tv")]:
+    tries = [(True, None), (True, "web_safari"), (True, "mweb"), (True, "tv"), (False, None), (False, "tv")]
+    px = os.environ.get("IL_PROXY", "")
+    for cookies, client in tries + ([(True, "PROXY")] if px else []):  # (16/12) ערוץ 14 חסום מחוץ לישראל -> מנהרה
         cmd = ["yt-dlp", "--skip-download", "--no-warnings", "--print", "%(duration)s"]
+        if client == "PROXY":
+            cmd += ["--proxy", px]
+            client = None
         if client:
             cmd += ["--extractor-args", f"youtube:player_client={client}"]
         if cookies:

@@ -19,6 +19,22 @@ jobs:
       - if: steps.shabbat.outputs.ok == 'true'
         uses: denoland/setup-deno@v2
         with: {deno-version: v2.x}
+      - name: Tailscale (השרת בישראל כ-Exit Node - ערוץ 14 חוסם סרטונים מחוץ לישראל)
+        if: steps.shabbat.outputs.ok == 'true'
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:github
+          version: latest
+          tailscaled-args: --tun=userspace-networking --socks5-server=localhost:1055
+          args: --exit-node=${{ secrets.TS_EXIT_NODE }}
+      - name: מנהרה
+        if: steps.shabbat.outputs.ok == 'true'
+        env:
+          TS_EXIT: ${{ secrets.TS_EXIT_NODE }}
+        run: bash tools/tunnel.sh || echo "::warning title=TUNNEL::failed"
       - if: steps.shabbat.outputs.ok == 'true'
         run: |
           sudo apt-get -qq update > /dev/null || true
