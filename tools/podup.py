@@ -121,15 +121,12 @@ if ep or MENU_ONLY:  # תפריט /3/N עם כותרות כל הפרקים
         idx["_name"] = PNAME
     ym("UploadTextFile", what=idx_path, contents=json.dumps(idx, ensure_ascii=False))
     eps = sorted((k for k in idx if k.isdigit()), key=int)
-    # כוכבית בתפריט הסדרה = חזרה למקום האחרון בסדרה (תיקיית Star + star_extension=yes)
-    dirs, _ = listing(parent)
-    if "Star" not in dirs:
-        print("mkext", parent + "/Star", ym("UpdateExtension", path=f"ivr2:{parent}/Star", type="last_play").get("responseStatus"))
-    ym("UploadTextFile", what=f"ivr2:{parent}/Star/ext.ini",
-       contents=f"type=last_play\ntitle=חזרה למקום האחרון - {idx.get('_name') or 'פודקאסט'}\nlast_play_of={parent.strip('/')}")
-    ym("UploadTextFile", what=f"ivr2:{parent}/ext.ini", contents=f"type=menu\ntitle={idx.get('_name') or 'פודקאסט'}\nstar_extension=yes")
-    text = ((idx.get("_name") or "פודקאסט") + ". " + " ".join(f"לפרק {k}, {idx[k]}, הקישו {k}." for k in eps)
-            + " לחזרה למקום שבו הפסקתם, הקישו כוכבית. בזמן ההאזנה לפרק, הקישו 0 כדי לשאול שאלה על הפרק."
+    # (16/12) בלי כוכבית ("חזרה למקום האחרון" לא עבד) - בכניסה לפרק ימות עצמו מציע 1 להמשך מהמקום שבו הפסקתם
+    ym("UploadTextFile", what=f"ivr2:{parent}/ext.ini", contents=f"type=menu\ntitle={idx.get('_name') or 'פודקאסט'}")
+    text = ((idx.get("_name") or "פודקאסט") + "."
+            + " כשנכנסים לפרק שכבר התחלתם, אפשר להקיש 1 ולהמשיך מהמקום שבו הפסקתם."
+            + " בזמן ההאזנה לפרק, לשאלות על הפרק הקישו 0. "
+            + " ".join(f"לפרק {k}, {idx[k]}, הקישו {k}." for k in eps)
             + " לתפריט הקודם, הקישו סולמית.")
     tts(text, "/tmp/menu.mp3")
     upload(f"{parent}/M1000.wav", "/tmp/menu.mp3")
