@@ -1,0 +1,13 @@
+name: seg103
+on:
+  repository_dispatch:
+    types: [seg103]
+jobs:
+  s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/seg103.py
+        env:
+          Q: ${{ github.event.client_payload.q }}
+          PIDS: ${{ github.event.client_payload.pids }}
