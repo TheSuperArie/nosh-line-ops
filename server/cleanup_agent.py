@@ -11,7 +11,7 @@ API = "https://www.call2all.co.il/ym/api/"
 KEY = os.environ.get("YM_TOKEN", "").strip().strip("'\"").strip()
 IL = ZoneInfo("Asia/Jerusalem")
 DAY = 86400
-RULES = [  # (תיקייה, כמה ימים, רק קבצי ~) - 18/11: רק תוכניות (שלוחה 2 ותוכניות בשלוחה 8); הקלטות 3/6/7 לא נמחקות
+RULES = [  # (תיקייה, כמה ימים, רק קבצי ~) - 18/11: רק תוכניות (שלוחה 2 ותוכניות בשלוחה 8); הקלטות 6/7 לא נמחקות; שלוחה 3 (פודקאסטים) מוגנת לגמרי - PROTECTED
     ("/2/1/1", 7, False), ("/2/1/2", 7, False), ("/2/1/3", 7, False), ("/2/1/4", 15, False), ("/2/2", 7, False), ("/2/3", 7, False),
     ("/8/2/2", 7, False), ("/8/9/2", 30, False),  # (12/12) 4/1 + 4/2 לא נמחקים לפי זמן - ביקש להוריד את ההגבלה (4/1 מוגבל רק ל-400 קבצים ב-shows_agent)
      # 8/9/2 פודקאסט - חודש; 8/2/1 (רוזנבלום) ו-8/3 (העלון) - נשמרים 2 אחרונים ע"י הסוכן עצמו
@@ -37,7 +37,13 @@ def age(f):
         return 0
 
 
+PROTECTED = ("ivr2:/3/",)  # (16/12) ביקש: קבצי שלוחת הפודקאסטים (3) לא נמחקים אף פעם
+
+
 def rm(what):
+    if what.startswith(PROTECTED):
+        log("skip protected", what)
+        return False
     r = ym("FileAction", action="delete", what=what)
     time.sleep(0.15)
     return r.get("responseStatus") == "OK"
