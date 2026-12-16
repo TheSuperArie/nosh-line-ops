@@ -1,0 +1,12 @@
+name: page103
+on:
+  repository_dispatch:
+    types: [page103]
+jobs:
+  s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/page103.py
+        env:
+          PAGES: ${{ github.event.client_payload.pages }}
