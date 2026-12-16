@@ -16,6 +16,20 @@ jobs:
           a.log = lambda *x: print("LOG", *x)
           key = (os.environ.get("GK") or os.environ.get("GK2")).strip()
           import datetime as D
+          if os.environ.get("T103"):
+              allit = []
+              for k, n, src in a.PROG103:
+                  its = a.seg103_today(k, n, src)
+                  print("P103", n, len(its))
+                  allit += its
+              yes = a.classify103(allit, key) if allit else []
+              by = {i["id"]: i for i in allit}
+              for i in allit:
+                  print("S103", "YES" if i["id"] in yes else " - ", i["prog"][:12], "|", i["title"][:60], "|", i["desc"][:70], "|", i["url"][-40:])
+              for v in yes[:3]:
+                  print("INTRO", a.spoken103(by[v]))
+                  if by[v]["url"].startswith("p103:"): print("MP3", a.p103_mp3(by[v]["url"][5:]))
+              raise SystemExit
           items = a.today_items(D.date.fromisoformat(os.environ["DAY"]) if os.environ.get("DAY") else None)
           print("TODAY", len(items))
           yes = a.classify(items, key) if items else set()
@@ -32,3 +46,4 @@ jobs:
           GK2: ${{ secrets.GEMINI_API_KEY_2 }}
           CHECK: ${{ github.event.client_payload.check }}
           DAY: ${{ github.event.client_payload.day }}
+          T103: ${{ github.event.client_payload.t103 }}
