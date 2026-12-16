@@ -1,0 +1,36 @@
+name: podqa_debug
+# (16/12) בדיקה: מריץ את פונקציות סוכן השאלות על הקלטה אחת שממתינה (payload: n, m, sub) ומדפיס זמנים
+on:
+  repository_dispatch:
+    types: [podqa_debug]
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install -q edge-tts
+          python3 - <<'PY'
+          import os, time, re
+          src = open("server/podqa_agent.py", encoding="utf-8").read()
+          src = src[:src.index('\nkey = gemini_key()')]
+          g = {"__name__": "podqa_dbg"}
+          exec(compile(src, "podqa_agent.py", "exec"), g)
+          g["log"] = lambda *a: print(time.strftime("%H:%M:%S"), *a, flush=True)
+          n, m, sub = os.environ["N"], os.environ["M"], os.environ.get("SUB") or "1"
+          t = time.time(); key = g["gemini_key"](); print("key", bool(key), round(time.time() - t, 1), "s")
+          b = g["base"](n, m)
+          t = time.time(); _, _, files = g["listing"](b + "/" + sub); print("listing", files, round(time.time() - t, 1), "s")
+          t = time.time(); _, dirs, _ = g["listing"]("/3/9"); print("listing /3/9", len(dirs or []), round(time.time() - t, 1), "s")
+          for rec in [f for f in files if re.match(r"^\d{3}\.wav$", f)]:
+              t = time.time()
+              g["answer"](n, m, sub, rec, key)
+              print("answer took", round(time.time() - t, 1), "s")
+              g["ym"]("FileAction", action="delete", what=f"ivr2:{b}/{sub}/{rec}")
+          PY
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          N: ${{ github.event.client_payload.n }}
+          M: ${{ github.event.client_payload.m }}
+          SUB: ${{ github.event.client_payload.sub }}
