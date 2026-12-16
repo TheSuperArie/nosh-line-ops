@@ -181,12 +181,12 @@ def gemini_key():
     return d.decode().strip()
 
 
-def gemini(parts, key, json_out=False, max_tokens=8192, models=None):
+def gemini(parts, key, json_out=False, max_tokens=8192, models=None, timeout=240):
     """מנסה כל מודל ברשימה (עומס / תקלה זמנית -> המודל הבא)."""
     err = None
     for i, model in enumerate(models or MODELS):
         try:
-            return _gemini(parts, key, json_out, max_tokens, model)
+            return _gemini(parts, key, json_out, max_tokens, model, timeout)
         except Exception as e:  # noqa: BLE001
             err = e
             log("gemini", model, "failed:", str(e)[:90])
@@ -194,28 +194,44 @@ def gemini(parts, key, json_out=False, max_tokens=8192, models=None):
     raise err
 
 
-def _gemini(parts, key, json_out, max_tokens, model):
-    body = {"contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {"temperature": 0.3, "maxOutputTokens": max_tokens,
-                                 **({"responseMimeType": "application/json"} if json_out else {})}}
+_no_think = set()  # מודלים שלא מקבלים thinkingConfig
+
+
+def _gemini(parts, key, json_out, max_tokens, model, timeout=240):
+    # (16/12) חשיבה נמוכה: מהר יותר, וטוקני החשיבה לא "אוכלים" את התמלול (תמלולים נחתכו באמצע)
+    cfg = {"temperature": 0.3, "maxOutputTokens": max_tokens, **({"responseMimeType": "application/json"} if json_out else {})}
+    if model not in _no_think:
+        cfg["thinkingConfig"] = {"thinkingLevel": "low"}
+    body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": cfg}
     f = os.path.join(tempfile.gettempdir(), f"podqa_{uuid.uuid4().hex}.json")
     json.dump(body, open(f, "w"))
     try:  # curl - בשרת הזה ה-ssl של פייתון לא תמיד עובד
-        out = subprocess.run(["curl", "-sS", "-m", "240", "-H", "Content-Type: application/json", "--data-binary", "@" + f,
+        out = subprocess.run(["curl", "-sS", "-m", str(timeout), "-H", "Content-Type: application/json", "--data-binary", "@" + f,
                               f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"],
                              capture_output=True, text=True).stdout
     finally:
         os.remove(f)
     r = json.loads(out or "{}")
     if "error" in r:
-        raise RuntimeError("gemini: " + str(r["error"].get("message"))[:150])
-    return "".join(p.get("text", "") for p in r["candidates"][0]["content"]["parts"])
+        msg = str(r["error"].get("message"))
+        if "thinking" in msg.lower() and model not in _no_think:
+            _no_think.add(model)
+            return _gemini(parts, key, json_out, max_tokens, model, timeout)
+        raise RuntimeError("gemini: " + msg[:150])
+    if not r.get("candidates"):
+        raise RuntimeError("gemini: no answer (timeout?)")
+    c = r["candidates"][0]
+    t = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts") or [] if not p.get("thought"))
+    if c.get("finishReason") == "MAX_TOKENS":
+        log("gemini", model, "hit max tokens", len(t))
+    return t
 
 
-def transcript(n, m, key):
+def transcript(n, m, key, quick=False):
+    """quick=True (בזמן שאלה): תמלול שמור קיים מספיק גם אם קצר - התמלול המלא נעשה ברקע."""
     path = f"ivr2:/AgentCode/podtx_{n}_{m}.txt"
     t = text(path)
-    if len(t) > 200:
+    if len(t) > 3000 or quick and len(t) > 200:  # (16/12) תמלולים קצרים מזה נחתכו באמצע (טוקני חשיבה) - מתמללים מחדש
         return t
     d, _, files = listing(f"/3/{n}/{m}")
     wav = next((f for f in sorted(files) if re.match(r"^\d{3}\.wav$", f)), None)
@@ -224,8 +240,8 @@ def transcript(n, m, key):
     log("transcribing", n, m)
     audio = to_mp3(download(f"ivr2:/3/{n}/{m}/{wav}"))
     t = gemini([{"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(audio).decode()}},
-                {"text": "תמלל את הפרק הזה בעברית, מילה במילה ככל האפשר, בלי הערות."}], key)
-    if len(t) > 200:
+                {"text": "תמלל את הפרק הזה בעברית, מילה במילה ככל האפשר, בלי הערות."}], key, max_tokens=32000)
+    if len(t) > 3000:
         ym("UploadTextFile", what=path, contents=t)
         log("transcript saved", n, m, len(t))
     return t
@@ -363,13 +379,13 @@ def answer(n, m, sub, rec, key):
                     q = to_mp3(audio_q, "32k", clean=True)
                 except Exception:  # noqa: BLE001
                     q = to_mp3(audio_q, "32k")
-                tx = transcript(n, m, key)
+                tx = transcript(n, m, key, quick=True)
                 prev = "".join(f"\nשאלה: {x}\nתשובה: {y}" for x, y in h["qa"][-4:])
                 raw = gemini([{"text": SYSTEM + "\n\nתמלול הפרק:\n" + (tx[:120000] or "(אין תמלול)")
                                + ("\n\nהשיחה עד עכשיו עם המאזין:" + prev if prev else "")},
                               {"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(q).decode()}},
                               {"text": ("זו תגובת המאזין אחרי התשובה האחרונה." if sub == "8" else "זו השאלה של המאזין.")
-                               + " החזר JSON כמו שנאמר."}], key, json_out=True, max_tokens=1500, models=QMODELS)
+                               + " החזר JSON כמו שנאמר."}], key, json_out=True, max_tokens=1500, models=QMODELS, timeout=70)
                 j = json.loads(re.sub(r"^```(json)?|```$", "", raw.strip()))
                 done = bool(j.get("done")) and sub == "8"
                 qa, ans = str(j.get("question") or "").strip(), re.sub(r"[*#_`>]", "", str(j.get("answer") or "").strip())
