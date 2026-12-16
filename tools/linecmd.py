@@ -117,7 +117,10 @@ for c in os.environ.get("INSPECT", "").split(";"):
     elif c.startswith("dkey "):  # dkey path|key - ערך של שדה בתשובת GetIVR2Dir (למשל messages / mutedMessages / msgDescriptions)
         a, k = c[5:].split("|", 1)
         d = call("GetIVR2Dir", path="ivr2:" + a)
-        print("CAT dkey", a, k, json.dumps(d.get(k), ensure_ascii=False)[:6000])
+        v = d.get(k)
+        if isinstance(v, list):  # רק פריטים קיימים (בהודעות מערכת - רק אלה שהוחלפו בקובץ בתיקייה)
+            v = [{"name": x.get("name"), "size": x.get("size"), "mtime": x.get("mtime")} for x in v if x.get("exists")]
+        print("CAT dkey", a, k, json.dumps(v, ensure_ascii=False)[:6000])
     elif c.startswith("raw "):  # raw path - שדות גולמיים ומספר קבצים
         d = call("GetIVR2Dir", path="ivr2:" + c[4:])
         fs = d.get("files") or []
