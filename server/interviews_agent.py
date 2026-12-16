@@ -532,7 +532,7 @@ def cycle_omny(st, key):
                 if os.path.exists(tmp):
                     os.remove(tmp)
     for org, prog, name, station in OMNY_FULL:  # תוכניות שלמות -> Gemini חותך
-        if not key:
+        if not key or time.time() < st.get("full_backoff", 0):
             break
         try:
             eps = [c for c in omny_clips(org, prog, 4) if c["pub"].date() == today and c["dur"] >= 20 * 60
@@ -557,6 +557,9 @@ def cycle_omny(st, key):
                         log("cut upload failed", name, str(e)[:100])
             except Exception as e:  # noqa: BLE001
                 log("omny full failed", name, str(e)[:120])
+                if "demand" in str(e) or "quota" in str(e).lower():
+                    st["full_backoff"] = time.time() + 40 * 60  # Gemini עמוס - מנסים שוב בעוד 40 דק'
+                    save(st)
             finally:
                 for f in (raw + ".src", raw + ".mp3"):
                     if os.path.exists(f):
