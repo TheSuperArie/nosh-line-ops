@@ -6,7 +6,7 @@
 מאגר המועמדים מדורג לפי צפיות לשעה; פעם ב-80 דקות נשלח הכי טוב ל-GitHub (event interviews, payload vids),
 שם tools/interviews.py בודק אורך (4-90 דק') ומעלה (כותרת + ערוץ מוקראים לפני). עד DAY_MAX ביום (נספר מ-interviews_state.json).
 לוג: ivr2:/AgentCode/interviews_status.txt. בשבת לא רץ (מנהל הסוכנים עוצר)."""
-import base64, html, json, os, re, subprocess, tempfile, time, urllib.parse, urllib.request, uuid
+import asyncio, base64, html, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request, uuid
 from datetime import datetime, timedelta
 try:
     from zoneinfo import ZoneInfo
@@ -21,8 +21,9 @@ DIR = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(DIR, "interviews_agent_state.json")
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash"]
 EVERY = 20 * 60          # בדיקת RSS
-GAP = 80 * 60            # מרווח מינימלי בין שליחות ל-GitHub
-DAY_MAX = 6
+GAP = 30 * 60            # מרווח מינימלי בין שליחות ל-GitHub (16/12: ביקש הרבה יותר ראיונות)
+DAY_MAX = 15
+KEEP = 40                # כמה קבצים נשמרים ב-4/2
 HOURS = (7, 24)
 CHANNELS = {  # מזהה ערוץ -> איך הקריין קורא לו (כמו ב-tools/interviews.py)
     "UCKEImtWikw9usC1pl_9m1nQ": "ערוץ 14",
@@ -220,6 +221,191 @@ def today_items(today=None):
     return out
 
 
+# ---------- 103FM: קטעים בודדים מהתוכניות (16/12) - 2 ראיונות ביום מכל תוכנית, מועלים ישירות מהשרת ----------
+PROG103 = [  # (מפתח, שם להקראה, מקור)
+    ("368", "שבע תשע עם גדעון אוקו ועמיחי אתאלי", "rss"),
+    ("262", "ינון מגל ובן כספית", "rss"),
+    ("erel", "אראל סג\"ל", "https://103fm.maariv.co.il/program/%D7%90%D7%A8%D7%90%D7%9C-%D7%A1%D7%92%D7%9C.aspx"),
+]
+PER_PROG = 2
+VOICE = "he-IL-AvriNeural"
+MONTHS = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
+
+
+def clean(t):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"^<!\[CDATA\[|\]\]>$", "", (t or "").strip())))).strip()
+
+
+def seg103_today(key, name, src, today=None):
+    today = today or datetime.now(IL).date()
+    out = []
+    if src == "rss":
+        x = curl(f"https://103fm.maariv.co.il/rss/mediarss.aspx?programId={key}", timeout=60)
+        for it in re.findall(r"<item>(.*?)</item>", x, re.S):
+            g = lambda tag: (re.search(rf"<{tag}[^>]*>(.*?)</{tag}>", it, re.S) or [None, ""])[1]
+            pd = g("pubDate")
+            try:
+                d = datetime(int(pd[12:16]), MONTHS[pd[8:11]], int(pd[5:7])).date()
+            except Exception:  # noqa: BLE001
+                continue
+            enc = re.search(r'<enclosure[^>]*url="([^"]+)"', it)
+            title = clean(g("title"))
+            if d != today or not enc or enc.group(1).endswith("/.mp3") or "המלאה" in title:
+                continue
+            out.append({"id": enc.group(1).rsplit("/", 1)[-1], "title": title, "desc": clean(g("description")),
+                        "url": enc.group(1), "prog": name})
+    else:  # דף התוכנית (לאראל סג"ל אין RSS)
+        pg = curl(src, timeout=60)
+        for m in re.finditer(r'ZrqvnVq=([A-Z]+)&(?:amp;)?c41t4nzV[qQ]=([A-Z]+)"[^>]*id="[^"]*segmentLink[^"]*"(.*?)</a>', pg, re.S):
+            body = m.group(3)
+            t = re.search(r'class="segment_title"[^>]*>(.*?)</div>', body, re.S)
+            i = re.search(r'class="segment_info"[^>]*>(.*?)</div>', body, re.S)
+            dt = re.search(r'class="segment_date_txt"[^>]*>(\d\d)/(\d\d)/(\d{4})<', body)
+            if not t or not dt or datetime(int(dt.group(3)), int(dt.group(2)), int(dt.group(1))).date() != today:
+                continue
+            title = clean(t.group(1))
+            if "המלאה" in title:
+                continue
+            out.append({"id": m.group(1), "title": title, "desc": clean(i.group(1)) if i else "",
+                        "url": f"p103:{m.group(1)}|{m.group(2)}", "prog": name})
+    return out
+
+
+def p103_mp3(code):
+    zid, prog = code.split("|")
+    a = curl(f"https://103embed.maariv.co.il/?ZrqvnVq={zid}&c41t4nzVQ={prog}", timeout=60)
+    f = re.search(r'data-file="([a-z]+[\d-]+)"', a)
+    if not f:
+        raise RuntimeError("no data-file in 103 embed page")
+    return "https://103files.streamgates.net/103files/" + f.group(1) + ".mp3"
+
+
+def classify103(items, key):
+    """אילו קטעים הם ראיון/שיחה עם אורח (לא דיבור של המגישים בלבד)."""
+    lines = "\n".join(f'{i["id"]} | {i["prog"]} | {i["title"]} | {i["desc"][:220]}' for i in items)
+    prompt = ("לפניך קטעים מתוכניות רדיו של 103FM מהיום (מזהה | תוכנית | כותרת | תיאור).\n"
+              "סמן רק קטעים שהם ראיון או שיחה עם אורח מסוים (שר, ח\"כ, רב, איש ציבור, מומחה, עד, בכיר) בנושאי חדשות, "
+              "פוליטיקה, ביטחון, חברה או ציבור חרדי. לא לסמן: ויכוח/פינה של המגישים בלבד (למשל 'בן vs. ינון'), מונולוג של מגיש, "
+              "השמעת סינקים, ספורט, תרבות, בידור.\n"
+              'החזר JSON בלבד: {"interviews": ["<מזהה>", ...]} - מהמעניין ביותר לפחות מעניין.\n\n' + lines)
+    t = gemini(prompt, key, json_out=True)
+    m = re.search(r"\{.*\}", t, re.S)
+    return list(json.loads(m.group(0) if m else t).get("interviews") or [])
+
+
+def ffmpeg_bin():
+    ff = os.path.join(DIR, "bin", "ffmpeg")  # הורד כבר ע"י radio_agent
+    if not os.path.exists(ff):
+        raise RuntimeError("no static ffmpeg in bin/")
+    return ff
+
+
+def tts_mp3(text, path):
+    try:
+        import edge_tts
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts"], capture_output=True, timeout=600)
+        import importlib, site
+        importlib.invalidate_caches()
+        for d in site.getsitepackages() + [site.getusersitepackages()]:
+            if d not in sys.path:
+                sys.path.append(d)
+        import edge_tts
+    for i in range(4):
+        try:
+            asyncio.run(asyncio.wait_for(edge_tts.Communicate(text, VOICE).save(path), 60))
+            if os.path.getsize(path) > 1000:
+                return True
+        except Exception as e:  # noqa: BLE001
+            log("tts retry", i, str(e)[:60])
+        time.sleep(10 * (i + 1))
+    return False
+
+
+def next_slot(folder, keep):
+    d = ym("GetIVR2Dir", path="ivr2:" + folder)
+    nums = sorted(int(m.group(1)) for f in d.get("files") or [] for m in [re.match(r"^(\d{3})\.wav$", f.get("name", ""))] if m)
+    for n in nums[:max(0, len(nums) - (keep - 1))]:
+        ym("FileAction", action="delete", what=f"ivr2:{folder}/{n:03d}.wav")
+    return f"{(nums[-1] + 1) if nums else 100:03d}"
+
+
+def spoken103(it):
+    t = it["title"].strip(' "״“”')
+    d = re.split(r"[:•]", it["desc"])[0].strip()
+    intro = t + ("." if not t.endswith((".", "?", "!")) else "")
+    if d and d not in t:
+        intro += " " + d[:160] + "."
+    intro += " מתוך " + it["prog"] + " ב-103 אף אם."
+    return re.sub(r"[\"״“”]", "", intro.replace('ח"כ', "חבר הכנסת").replace("ח''כ", "חבר הכנסת").replace('יו"ר', "יושב ראש"))
+
+
+def upload103(it):
+    tmp = os.path.join(tempfile.gettempdir(), "intv103_" + uuid.uuid4().hex)
+    raw, intro, out = tmp + ".raw", tmp + ".intro.mp3", tmp + ".mp3"
+    try:
+        url = p103_mp3(it["url"][5:]) if it["url"].startswith("p103:") else it["url"]
+        r = subprocess.run(["curl", "-sSL", "-m", "900", "-A", "Mozilla/5.0", "-o", raw, url], capture_output=True)
+        if r.returncode or not os.path.exists(raw) or os.path.getsize(raw) < 200000:
+            raise RuntimeError("download failed " + r.stderr.decode("utf-8", "replace")[:100])
+        fmt = "aformat=sample_rates=16000:channel_layouts=mono"
+        if tts_mp3(spoken103(it), intro):
+            cmd = [ffmpeg_bin(), "-y", "-loglevel", "error", "-i", intro, "-i", raw, "-filter_complex",
+                   f"[0:a]{fmt},apad=pad_dur=0.6[a0];[1:a]{fmt}[a1];[a0][a1]concat=n=2:v=0:a=1", "-b:a", "24k", out]
+        else:
+            cmd = [ffmpeg_bin(), "-y", "-loglevel", "error", "-i", raw, "-ac", "1", "-ar", "16000", "-b:a", "24k", out]
+        c = subprocess.run(cmd, capture_output=True, timeout=900)
+        if c.returncode or not os.path.exists(out):
+            raise RuntimeError("ffmpeg failed " + c.stderr.decode("utf-8", "replace")[:120])
+        slot = next_slot("/4/2", KEEP)
+        res = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:/4/2/{slot}.wav",
+                              "-F", "convertAudio=1", "-F", f"file=@{out};filename={slot}.mp3", API + "UploadFile"],
+                             capture_output=True, text=True).stdout
+        if '"OK"' not in res:
+            raise RuntimeError("upload failed " + res[:150])
+        log(f"103 uploaded -> /4/2/{slot}: {it['prog']} | {it['title'][:60]}")
+        return True
+    finally:
+        for f in (raw, intro, out):
+            if os.path.exists(f):
+                os.remove(f)
+
+
+def cycle103(st, key):
+    st.setdefault("r103", {})
+    st.setdefault("seen103", [])
+    for pkey, name, src in PROG103:
+        got = st["r103"].setdefault(pkey, [])
+        if len(got) >= PER_PROG:
+            continue
+        try:
+            items = [i for i in seg103_today(pkey, name, src) if i["id"] not in got]
+        except Exception as e:  # noqa: BLE001
+            log("103 fetch failed", name, str(e)[:80])
+            continue
+        new = [i for i in items if i["id"] not in st["seen103"]]
+        if not new:
+            continue
+        try:
+            yes = classify103(new, key) if key else [i["id"] for i in new]
+        except Exception as e:  # noqa: BLE001
+            log("103 classify failed:", str(e)[:80])
+            continue  # ננסה שוב בסבב הבא (לא מסמנים כנראו)
+        st["seen103"] += [i["id"] for i in new]
+        save(st)
+        by = {i["id"]: i for i in new}
+        for vid in yes:
+            if len(got) >= PER_PROG or vid not in by:
+                continue
+            try:
+                if upload103(by[vid]):
+                    got.append(vid)
+                    save(st)
+            except Exception as e:  # noqa: BLE001
+                log("103 upload failed", by[vid]["title"][:50], str(e)[:100])
+        log(f"103 {name}: {len(new)} new segments, picked {len(got)}/{PER_PROG} today")
+
+
 def load():
     try:
         return json.load(open(STATE))
@@ -235,7 +421,11 @@ def cycle(st, key):
     day = datetime.now(IL).strftime("%Y-%m-%d")
     if st.get("day") != day:
         st.clear()
-        st.update({"day": day, "seen": [], "pool": {}, "sent": [], "last_sent": 0})
+        st.update({"day": day, "seen": [], "pool": {}, "sent": [], "last_sent": 0, "r103": {}, "seen103": []})
+    try:
+        cycle103(st, key)
+    except Exception as e:  # noqa: BLE001
+        log("103 cycle error:", str(e)[:120])
     items = today_items()
     for it in items:  # עדכון צפיות למועמדים שכבר במאגר
         if it["vid"] in st["pool"]:
