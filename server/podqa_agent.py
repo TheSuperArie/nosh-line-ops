@@ -22,6 +22,8 @@ IL = ZoneInfo("Asia/Jerusalem")
 VOICE = os.environ.get("NEWS_VOICE") or "he-IL-AvriNeural"
 MODELS = [os.environ.get("PODQA_MODEL") or "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash"]  # (14/12) גיבוי כשמודל עמוס
 MODEL = MODELS[0]  # (14/12) 2.5-flash כבר לא זמין למפתחות חדשים
+# (16/12) שאלות המאזינים: מודל חזק יותר קודם - flash-lite לא הבין טוב הקלטות טלפון
+QMODELS = [os.environ.get("PODQA_QMODEL") or "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"]
 SERIES = ["1", "2", "3"]   # 3/1 שונות, 3/2 בינה מלאכותית, 3/3 כושר
 
 EVERY = 5                  # שניות בין בדיקות הקלטה
@@ -35,8 +37,10 @@ MORE = "יש לך עוד שאלה, או שמה שאמרתי לא היה ברור
 DONE = "מצוין, ממשיכים בפרק."
 HIST_MIN = 20  # דקות שבהן שאלות המשך של אותו מתקשר על אותו פרק זוכרות את השיחה
 SYSTEM = """אתה עונה בטלפון לשאלות של מאזינים לפרק פודקאסט בקו של קהילה חרדית. מצורפים תמלול הפרק והקלטת השאלה של המאזין.
-החזר JSON בלבד: {"done": false, "question": "השאלה כפי שהבנת אותה, משפט קצר", "answer": "התשובה"}.
-אם זו תגובה אחרי תשובה קודמת והמאזין אומר שהכל ברור / הכל בסדר / אין לו עוד שאלות / תודה (או שההקלטה שקטה ואין בה בקשה) - החזר {"done": true, "question": "", "answer": ""}.
+ההקלטה היא משיחת טלפון (איכות נמוכה, לפעמים רעש), בעברית, לעיתים בהגייה אשכנזית/ישיבתית ועם מילים ביידיש או בארמית.
+קודם הקשב היטב ורשום מילה במילה מה נאמר, והיעזר בתמלול הפרק כדי לפענח מילים לא ברורות (מונחים ושמות מהפרק).
+החזר JSON בלבד: {"heard": "מה שנאמר בהקלטה, מילה במילה", "done": false, "question": "השאלה כפי שהבנת אותה, משפט קצר", "answer": "התשובה"}.
+אם זו תגובה אחרי תשובה קודמת והמאזין אומר שהכל ברור / הכל בסדר / אין לו עוד שאלות / תודה (או שההקלטה שקטה ואין בה בקשה) - החזר {"heard": "...", "done": true, "question": "", "answer": ""}.
 אם יש שיחה קודמת - זו שאלת המשך: התייחס למה שכבר נאמר, ואם המאזין אומר שלא הבין - הסבר שוב בדרך פשוטה יותר ועם דוגמה.
 כללים לתשובה: עברית פשוטה ומדוברת, שתוקרא בקול - בלי רשימות, כוכביות, סימני עיצוב או קישורים. עד 5 משפטים קצרים.
 לענות לפי מה שנאמר בפרק, ואם צריך - ידע כללי פשוט על אותו נושא. אם השאלה לא ברורה או לא נשמעה - לבקש בנימוס לשאול שוב.
@@ -147,12 +151,15 @@ def ffmpeg():
     return ff
 
 
-def to_mp3(data, kbps="16k"):
+def to_mp3(data, kbps="16k", clean=False):
     src = os.path.join(tempfile.gettempdir(), f"podqa_{uuid.uuid4().hex}.wav")
     dst = src[:-4] + ".mp3"
     open(src, "wb").write(data)
+    # (16/12) הקלטת טלפון: חיתוך רעש נמוך/גבוה ועוצמה אחידה - לתמלול טוב יותר
+    af = (["-af", "highpass=f=120,lowpass=f=3700,dynaudnorm=f=150:g=15"]
+          if clean else [])
     try:
-        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", src, "-ac", "1", "-ar", "16000", "-b:a", kbps, dst],
+        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", src, *af, "-ac", "1", "-ar", "16000", "-b:a", kbps, dst],
                        check=True, timeout=600, capture_output=True)
         return open(dst, "rb").read()
     finally:
@@ -174,10 +181,10 @@ def gemini_key():
     return d.decode().strip()
 
 
-def gemini(parts, key, json_out=False, max_tokens=8192):
+def gemini(parts, key, json_out=False, max_tokens=8192, models=None):
     """מנסה כל מודל ברשימה (עומס / תקלה זמנית -> המודל הבא)."""
     err = None
-    for i, model in enumerate(MODELS):
+    for i, model in enumerate(models or MODELS):
         try:
             return _gemini(parts, key, json_out, max_tokens, model)
         except Exception as e:  # noqa: BLE001
@@ -232,10 +239,24 @@ def base(n, m):
 _assets = {}
 
 
+def silence():
+    """קובץ שקט קצר - דורס את הודעת המערכת M1005 "סוף הודעות" בתיקיות השאלה (16/12)."""
+    p = os.path.join(tempfile.gettempdir(), f"podqa_{uuid.uuid4().hex}.mp3")
+    try:
+        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "0.3",
+                        "-b:a", "16k", p], check=True, timeout=120, capture_output=True)
+        return open(p, "rb").read()
+    finally:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+
 def asset(name):
     if name not in _assets:
-        _assets[name] = download("ivr2:/7/4/000.wav") if name == "blips" else render(
-            {"got": GOT_IT, "ask": ASK, "more": MORE}[name])
+        _assets[name] = (download("ivr2:/7/4/000.wav") if name == "blips" else silence() if name == "silence" else render(
+            {"got": GOT_IT, "ask": ASK, "more": MORE}[name]))
     return _assets[name]
 
 
@@ -271,6 +292,13 @@ def provision(n, m):
         a = asset(name)
         if a:
             upload_audio(f"ivr2:{b}/{sub_}/000.wav", a)
+    # (16/12) בלי "סוף הודעות" אחרי כל הודעה בשיחת השאלה (5 בודק, 3 צלילים, 2 תשובה, 6, 7)
+    try:
+        sil = asset("silence")
+        for sub_ in ("2", "3", "5", "6", "7"):
+            upload_audio(f"ivr2:{b}/{sub_}/M1005.wav", sil, "s.mp3")
+    except Exception as e:  # noqa: BLE001
+        log("silence error", str(e)[:120])
     # (15:46) בפרק: מקש 0 -> הקלטת שאלה, סולמית -> תפריט הסדרה, 8 לא פעיל
     ini = text(f"ivr2:/3/{n}/{m}/ext.ini")
     if ini:
@@ -332,14 +360,17 @@ def answer(n, m, sub, rec, key):
             if sub == "8" and len(audio_q) < 8000:  # כמעט בלי הקלטה (הקישו סולמית מיד) = הכל בסדר
                 done = True
             else:
-                q = to_mp3(audio_q, "24k")
+                try:
+                    q = to_mp3(audio_q, "32k", clean=True)
+                except Exception:  # noqa: BLE001
+                    q = to_mp3(audio_q, "32k")
                 tx = transcript(n, m, key)
                 prev = "".join(f"\nשאלה: {x}\nתשובה: {y}" for x, y in h["qa"][-4:])
                 raw = gemini([{"text": SYSTEM + "\n\nתמלול הפרק:\n" + (tx[:120000] or "(אין תמלול)")
                                + ("\n\nהשיחה עד עכשיו עם המאזין:" + prev if prev else "")},
                               {"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(q).decode()}},
                               {"text": ("זו תגובת המאזין אחרי התשובה האחרונה." if sub == "8" else "זו השאלה של המאזין.")
-                               + " החזר JSON כמו שנאמר."}], key, json_out=True, max_tokens=1024)
+                               + " החזר JSON כמו שנאמר."}], key, json_out=True, max_tokens=1500, models=QMODELS)
                 j = json.loads(re.sub(r"^```(json)?|```$", "", raw.strip()))
                 done = bool(j.get("done")) and sub == "8"
                 qa, ans = str(j.get("question") or "").strip(), re.sub(r"[*#_`>]", "", str(j.get("answer") or "").strip())
