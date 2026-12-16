@@ -14,7 +14,7 @@ jobs:
           cd server && python3 - <<'PY'
           import json, os, interviews_agent as a
           a.log = lambda *x: print("LOG", *x)
-          key = (os.environ.get("GK2") or os.environ.get("GK")).strip()
+          key = (os.environ.get("GK") or os.environ.get("GK2")).strip()
           items = a.today_items()
           print("TODAY", len(items))
           yes = a.classify(items, key) if items else set()

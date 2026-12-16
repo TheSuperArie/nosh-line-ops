@@ -30,7 +30,8 @@ CHANNELS = {  # מזהה ערוץ -> איך הקריין קורא לו
     "UCpSSzrovhI4fA2PQNItecUA": "וויי נט",
     "UCeF6zU4ao8B0HSkHe-ceA3w": "מקור ראשון",
 }
-IS_INTERVIEW = re.compile(r"ריאיון|ראיון|בריאיון|בראיון|מתראיינ|מראיינ|שובר שתיקה|שוברת שתיקה|באולפן|בשיחה עם|interview", re.I)
+IS_INTERVIEW = re.compile(r"ריאיון|ראיון|בריאיון|בראיון|מתראיינ|מראיינ|שובר שתיקה|שוברת שתיקה|באולפן|בשיחה עם|משוחח|interview"
+                          r"|^[^:|]{3,40}:\s*[\"'״“]", re.I)
 NOT = re.compile(r"שידור חי|התוכנית המלאה|התכנית המלאה|מהדורת|#shorts|פרומו|טריילר|live", re.I)
 
 
@@ -105,7 +106,12 @@ def main():
     st = read_json(STATE, {})
     done = set(read_json(DONE, []))
     got = st.get(str(today), [])
-    cands = [c for c in candidates(today) if c["vid"] not in done]
+    if os.environ.get("VIDS"):  # (16/12) הסוכן בשרת כבר בחר (Gemini: ראיון + בדיקת טריות) - רק אורך והעלאה
+        cands = [c for c in json.loads(os.environ["VIDS"]) if c["vid"] not in done]
+        for c in cands:
+            c.setdefault("score", 0); c.setdefault("views", 0); c.setdefault("pub", "")
+    else:
+        cands = [c for c in candidates(today) if c["vid"] not in done]
     for c in cands[:15]:
         print(f"CAND {c['score']:9.0f} {c['views']:7d} {c['pub']} {c['ch']} | {c['title'][:90]} | {c['vid']}")
     room = min(PER_RUN, DAY_MAX - len(got))
