@@ -23,7 +23,7 @@ MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash"]
 EVERY = 20 * 60          # בדיקת RSS
 GAP = 30 * 60            # מרווח מינימלי בין שליחות ל-GitHub (16/12: ביקש הרבה יותר ראיונות)
 DAY_MAX = 15
-KEEP = 40                # כמה קבצים נשמרים ב-4/2
+KEEP = 80                # כמה קבצים נשמרים ב-4/2 (16/12: עשרות ביום מכל התחנות)
 HOURS = (7, 24)
 CHANNELS = {  # מזהה ערוץ -> איך הקריין קורא לו (כמו ב-tools/interviews.py)
     "UCKEImtWikw9usC1pl_9m1nQ": "ערוץ 14",
@@ -225,8 +225,23 @@ def today_items(today=None):
 PROG103 = [  # (מפתח, שם להקראה, מקור)
     ("368", "שבע תשע עם גדעון אוקו ועמיחי אתאלי", "rss"),
     ("262", "ינון מגל ובן כספית", "rss"),
+    ("21", "הבוקר טוב עם פנינה בת צבי", "rss"),
+    ("262", "ינון מגל ובן כספית", "rss"),
     ("erel", "אראל סג\"ל", "https://103fm.maariv.co.il/program/%D7%90%D7%A8%D7%90%D7%9C-%D7%A1%D7%92%D7%9C.aspx"),
+    ("12", "חמש בערב עם רון קופמן ואריה אלדד", "rss"),
 ]
+KAN, GLZ = "23f697a0-7e6a-4e96-a223-a82c00962b12", "6dcbc33f-1fb6-49de-9ae2-ad8a00c01523"
+# (16/12) גלצ: הקטעים שהתחנה עצמה חותכת (ראיונות 5-10 דק') - רק כאלה שעלו 07:00-14:30 או 17:00-21:30
+OMNY_SEG = [(GLZ, "031bb697-72dd-44a4-92f3-ae52009bdf05", "גלי צה\"ל", 6)]
+# תוכניות שמתפרסמות רק כשעה שלמה: Gemini מאזין, מוצא את הראיונות ומסמן זמנים, וחותכים את 2 הטובים
+OMNY_FULL = [
+    (KAN, "f7a18816-70f8-47ce-96c2-a98a00c5b150", "הבוקר הזה", "כאן רשת ב"),
+    (KAN, "38b086c1-4375-4278-b26b-a98a00c5b2ec", "קלמן ליברמן", "כאן רשת ב"),
+    (KAN, "9b5e6ab0-c971-40b5-b657-a98a00c5b1c0", "בחצי היום עם אסתי פרז", "כאן רשת ב"),
+    (KAN, "2de73518-e478-47f2-9665-ab6d00d233b2", "בנימיני וגואטה", "כאן רשת ב"),
+    (GLZ, "6ff2079f-94fa-4034-b51f-ade9006dc936", "חמש בערב", "גלי צה\"ל"),
+]
+WINDOWS = ((7, 0, 14, 30), (17, 0, 21, 30))
 PER_PROG = 2
 VOICE = "he-IL-AvriNeural"
 MONTHS = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
@@ -366,6 +381,169 @@ def upload103(it):
                 os.remove(f)
 
 
+def omny_clips(org, prog, n=12):
+    d = json.loads(curl(f"https://api.omny.fm/orgs/{org}/programs/{prog}/clips?pageSize={n}", timeout=60) or "{}")
+    out = []
+    for c in d.get("Clips", []):
+        try:
+            pub = datetime.fromisoformat(c["PublishedUtc"][:19] + "+00:00").astimezone(IL)
+        except Exception:  # noqa: BLE001
+            continue
+        out.append({"id": c.get("Id"), "title": (c.get("Title") or "").strip(), "desc": clean(c.get("Description") or ""),
+                    "url": c.get("AudioUrl") or "", "pub": pub, "dur": c.get("DurationSeconds") or 0})
+    return out
+
+
+def in_window(dt):
+    m = dt.hour * 60 + dt.minute
+    return any(a * 60 + b <= m <= c * 60 + d for a, b, c, d in WINDOWS)
+
+
+def find_interviews(mp3, show, station, key):
+    """Gemini מאזין לתוכנית שלמה ומחזיר ראיונות עם זמני התחלה/סיום (שניות), מהמעניין לפחות."""
+    data = base64.b64encode(open(mp3, "rb").read()).decode()
+    prompt = (f"זו הקלטה של התוכנית '{show}' ב{station}. מצא את הראיונות עם אורחים (שר, ח\"כ, רב, איש ציבור, מומחה, בכיר, עד) "
+              "בנושאי חדשות, פוליטיקה, ביטחון, חברה או ציבור חרדי. לא: מהדורות חדשות, פרסומות, שירים, דיבור של המגישים בלבד, ספורט, תרבות.\\n"
+              "לכל ראיון: start ו-end בשניות מתחילת ההקלטה (התחל מעט לפני שהמגיש מציג את האורח, וסיים כשהשיחה איתו מסתיימת), "
+              "guest = שם ותפקיד האורח, topic = על מה דיבר (משפט קצר), score = עד כמה מעניין 1-10.\\n"
+              'החזר JSON בלבד: {"interviews": [{"start": 0, "end": 0, "guest": "", "topic": "", "score": 0}]} ממוין מהמעניין ביותר.')
+    body = {"contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": "audio/mp3", "data": data}}, {"text": prompt}]}],
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096, "responseMimeType": "application/json"}}
+    err = None
+    for i, model in enumerate(MODELS):
+        f = os.path.join(tempfile.gettempdir(), f"intvA_{uuid.uuid4().hex}.json")
+        json.dump(body, open(f, "w"))
+        try:
+            r = json.loads(curl(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
+                                data_file=f, headers=["Content-Type: application/json"], timeout=600) or "{}")
+            if "error" in r:
+                raise RuntimeError(str(r["error"].get("message"))[:150])
+            t = "".join(p.get("text", "") for p in r["candidates"][0]["content"]["parts"])
+            m = re.search(r"\{.*\}", t, re.S)
+            its = json.loads(m.group(0) if m else t).get("interviews") or []
+            return [x for x in its if float(x.get("end", 0)) - float(x.get("start", 0)) >= 150]
+        except Exception as e:  # noqa: BLE001
+            err = e
+            log("gemini audio", model, "failed:", str(e)[:100])
+            time.sleep(5 + 10 * i)
+        finally:
+            os.remove(f)
+    raise err
+
+
+def upload_audio(src, intro_text, label, ss=None, to=None):
+    """src = קובץ מקומי. מוסיף הקדמה מוקראת, חותך (ss/to בשניות) ומעלה ל-4/2."""
+    intro, out = src + ".intro.mp3", src + ".out.mp3"
+    try:
+        fmt = "aformat=sample_rates=16000:channel_layouts=mono"
+        cut = ["-ss", str(ss), "-to", str(to)] if ss is not None else []
+        if tts_mp3(intro_text, intro):
+            cmd = [ffmpeg_bin(), "-y", "-loglevel", "error", "-i", intro] + cut + ["-i", src, "-filter_complex",
+                   f"[0:a]{fmt},apad=pad_dur=0.6[a0];[1:a]{fmt}[a1];[a0][a1]concat=n=2:v=0:a=1", "-b:a", "24k", out]
+        else:
+            cmd = [ffmpeg_bin(), "-y", "-loglevel", "error"] + cut + ["-i", src, "-ac", "1", "-ar", "16000", "-b:a", "24k", out]
+        c = subprocess.run(cmd, capture_output=True, timeout=900)
+        if c.returncode or not os.path.exists(out):
+            raise RuntimeError("ffmpeg failed " + c.stderr.decode("utf-8", "replace")[:120])
+        slot = next_slot("/4/2", KEEP)
+        res = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:/4/2/{slot}.wav",
+                              "-F", "convertAudio=1", "-F", f"file=@{out};filename={slot}.mp3", API + "UploadFile"],
+                             capture_output=True, text=True).stdout
+        if '"OK"' not in res:
+            raise RuntimeError("upload failed " + res[:150])
+        log(f"uploaded -> /4/2/{slot}: {label[:80]}")
+        return True
+    finally:
+        for f in (intro, out):
+            if os.path.exists(f):
+                os.remove(f)
+
+
+def fetch_file(url, path, min_size=200000):
+    r = subprocess.run(["curl", "-sSL", "-m", "1200", "-A", "Mozilla/5.0", "-o", path, url], capture_output=True)
+    if r.returncode or not os.path.exists(path) or os.path.getsize(path) < min_size:
+        raise RuntimeError("download failed " + r.stderr.decode("utf-8", "replace")[:100])
+
+
+def cycle_omny(st, key):
+    today = datetime.now(IL).date()
+    st.setdefault("omny", {})
+    st.setdefault("seen_omny", [])
+    for org, prog, name, cap in OMNY_SEG:  # קטעים מוכנים (גלצ)
+        got = st["omny"].setdefault(prog, [])
+        if len(got) >= cap:
+            continue
+        try:
+            new = [c for c in omny_clips(org, prog, 20) if c["pub"].date() == today and in_window(c["pub"])
+                   and c["id"] not in st["seen_omny"] and 120 <= c["dur"] <= 40 * 60]
+        except Exception as e:  # noqa: BLE001
+            log("omny fetch failed", name, str(e)[:80])
+            continue
+        if not new:
+            continue
+        items = [{"id": c["id"], "title": c["title"], "desc": c["desc"], "prog": name, "url": c["url"]} for c in new]
+        try:
+            yes = classify103(items, key) if key else [i["id"] for i in items]
+        except Exception as e:  # noqa: BLE001
+            log("omny classify failed:", str(e)[:80])
+            continue
+        st["seen_omny"] += [i["id"] for i in items]
+        save(st)
+        by = {i["id"]: i for i in items}
+        for cid in yes:
+            if len(got) >= cap or cid not in by:
+                continue
+            it = by[cid]
+            tmp = os.path.join(tempfile.gettempdir(), "omnyseg_" + uuid.uuid4().hex + ".mp3")
+            try:
+                fetch_file(it["url"], tmp)
+                d = re.split(r"[:•.]", it["desc"])[0].strip()[:160]
+                t0 = it["title"].strip(' "')
+                intro = re.sub(r"[\"״“”]", "", f"{t0}. {d}. מתוך {name}.")
+                if upload_audio(tmp, intro, f"{name} | {it['title']}"):
+                    got.append(cid)
+                    save(st)
+            except Exception as e:  # noqa: BLE001
+                log("omny seg upload failed", it["title"][:50], str(e)[:100])
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+    for org, prog, name, station in OMNY_FULL:  # תוכניות שלמות -> Gemini חותך
+        if not key:
+            break
+        try:
+            eps = [c for c in omny_clips(org, prog, 4) if c["pub"].date() == today and c["dur"] >= 20 * 60
+                   and c["id"] not in st["seen_omny"]]
+        except Exception as e:  # noqa: BLE001
+            log("omny fetch failed", name, str(e)[:80])
+            continue
+        for ep in eps[:1]:
+            raw = os.path.join(tempfile.gettempdir(), "omnyfull_" + uuid.uuid4().hex)
+            try:
+                fetch_file(ep["url"], raw + ".src", 1000000)
+                c = subprocess.run([ffmpeg_bin(), "-y", "-loglevel", "error", "-i", raw + ".src", "-ac", "1", "-ar", "16000",
+                                    "-b:a", "16k", raw + ".mp3"], capture_output=True, timeout=900)
+                if c.returncode:
+                    raise RuntimeError("ffmpeg " + c.stderr.decode("utf-8", "replace")[:100])
+                its = find_interviews(raw + ".mp3", name, station, key)
+                st["seen_omny"].append(ep["id"])
+                save(st)
+                log(f"{station} {name}: {len(its)} interviews found")
+                for x in its[:PER_PROG]:
+                    ss, to = max(0, float(x["start"]) - 3), float(x["end"]) + 2
+                    intro = re.sub(r"[\"״“”]", "", f"{x.get('guest', '')} {('על ' + x['topic']) if x.get('topic') else ''}. מתוך {name} ב{station}.")
+                    try:
+                        upload_audio(raw + ".src", intro, f"{name} | {x.get('guest', '')} | {x.get('topic', '')}", ss, to)
+                    except Exception as e:  # noqa: BLE001
+                        log("cut upload failed", name, str(e)[:100])
+            except Exception as e:  # noqa: BLE001
+                log("omny full failed", name, str(e)[:120])
+            finally:
+                for f in (raw + ".src", raw + ".mp3"):
+                    if os.path.exists(f):
+                        os.remove(f)
+
+
 def cycle103(st, key):
     st.setdefault("r103", {})
     st.setdefault("seen103", [])
@@ -416,11 +594,15 @@ def cycle(st, key):
     day = datetime.now(IL).strftime("%Y-%m-%d")
     if st.get("day") != day:
         st.clear()
-        st.update({"day": day, "seen": [], "pool": {}, "sent": [], "last_sent": 0, "r103": {}, "seen103": []})
+        st.update({"day": day, "seen": [], "pool": {}, "sent": [], "last_sent": 0, "r103": {}, "seen103": [], "omny": {}, "seen_omny": []})
     try:
         cycle103(st, key)
     except Exception as e:  # noqa: BLE001
         log("103 cycle error:", str(e)[:120])
+    try:
+        cycle_omny(st, key)
+    except Exception as e:  # noqa: BLE001
+        log("omny cycle error:", str(e)[:120])
     items = today_items()
     for it in items:  # עדכון צפיות למועמדים שכבר במאגר
         if it["vid"] in st["pool"]:
