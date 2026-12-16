@@ -316,18 +316,34 @@ def ffmpeg_bin():
 
 
 def tts_mp3(text, path):
-    """(16/12) edge-tts בתהליך נפרד עם timeout - ב-asyncio בתוך הסוכן זה נתקע פעם אחת לחצי שעה."""
+    """(16/12) edge-tts בתוך התהליך (כמו news_agent) אבל בחוט נפרד עם timeout - כדי שלא ייתקע את הסוכן."""
+    import threading
+    try:
+        import edge_tts
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts"], capture_output=True, timeout=600,
+                       stdin=subprocess.DEVNULL)
+        import importlib, site
+        importlib.invalidate_caches()
+        for d in site.getsitepackages() + [site.getusersitepackages()]:
+            if d not in sys.path:
+                sys.path.append(d)
+        import edge_tts
     for i in range(3):
-        try:
-            r = subprocess.run([sys.executable, "-m", "edge_tts", "--voice", VOICE, "--text", text, "--write-media", path],
-                               capture_output=True, text=True, timeout=90)
-            if r.returncode == 0 and os.path.exists(path) and os.path.getsize(path) > 1000:
-                return True
-            log("tts retry", i, (r.stderr or r.stdout)[-80:])
-        except subprocess.TimeoutExpired:
-            log("tts retry", i, "timeout")
-        except Exception as e:  # noqa: BLE001
-            log("tts retry", i, repr(e)[:80])
+        res = {}
+
+        def run():
+            try:
+                asyncio.run(asyncio.wait_for(edge_tts.Communicate(text, VOICE).save(path), 60))
+                res["ok"] = os.path.exists(path) and os.path.getsize(path) > 1000
+            except Exception as e:  # noqa: BLE001
+                res["err"] = repr(e)[:80]
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+        th.join(80)
+        if res.get("ok"):
+            return True
+        log("tts retry", i, res.get("err") or ("timeout" if th.is_alive() else "empty"))
         time.sleep(15 * (i + 1))
     return False
 
@@ -360,11 +376,11 @@ def upload103(it):
             raise RuntimeError("download failed " + r.stderr.decode("utf-8", "replace")[:100])
         fmt = "aformat=sample_rates=16000:channel_layouts=mono"
         if tts_mp3(spoken103(it), intro):
-            cmd = [ffmpeg_bin(), "-y", "-loglevel", "error", "-i", intro, "-i", raw, "-filter_complex",
+            cmd = [ffmpeg_bin(), "-nostdin", "-y", "-loglevel", "error", "-i", intro, "-i", raw, "-filter_complex",
                    f"[0:a]{fmt},apad=pad_dur=0.6[a0];[1:a]{fmt}[a1];[a0][a1]concat=n=2:v=0:a=1", "-b:a", "24k", out]
         else:
-            cmd = [ffmpeg_bin(), "-y", "-loglevel", "error", "-i", raw, "-ac", "1", "-ar", "16000", "-b:a", "24k", out]
-        c = subprocess.run(cmd, capture_output=True, timeout=900)
+            cmd = [ffmpeg_bin(), "-nostdin", "-y", "-loglevel", "error", "-i", raw, "-ac", "1", "-ar", "16000", "-b:a", "24k", out]
+        c = subprocess.run(cmd, capture_output=True, timeout=900, stdin=subprocess.DEVNULL)
         if c.returncode or not os.path.exists(out):
             raise RuntimeError("ffmpeg failed " + c.stderr.decode("utf-8", "replace")[:120])
         slot = next_slot("/4/2", KEEP)
@@ -434,15 +450,15 @@ def _find_chunk(mp3, show, station, key):
 
 def find_interviews(src, show, station, key, chunk=25 * 60, overlap=4 * 60):
     """(16/12) בחלקים של 25 דק' (עם חפיפה) - בקשה אחת של שעה וחצי נדחתה ב-'high demand'."""
-    r = subprocess.run([ffmpeg_bin(), "-i", src], capture_output=True, text=True)
+    r = subprocess.run([ffmpeg_bin(), "-nostdin", "-i", src], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     m = re.search(r"Duration: (\d+):(\d+):(\d+)", r.stderr)
     total = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else chunk
     found = []
     start = 0
     while start < total - 60:
         part = src + f".p{start}.mp3"
-        subprocess.run([ffmpeg_bin(), "-y", "-loglevel", "error", "-ss", str(start), "-t", str(chunk + overlap), "-i", src,
-                        "-ac", "1", "-ar", "16000", "-b:a", "16k", part], capture_output=True, timeout=600)
+        subprocess.run([ffmpeg_bin(), "-nostdin", "-y", "-loglevel", "error", "-ss", str(start), "-t", str(chunk + overlap), "-i", src,
+                        "-ac", "1", "-ar", "16000", "-b:a", "16k", part], capture_output=True, timeout=600, stdin=subprocess.DEVNULL)
         try:
             for x in _find_chunk(part, show, station, key):
                 x["start"], x["end"] = float(x["start"]) + start, float(x["end"]) + start
@@ -461,11 +477,11 @@ def upload_audio(src, intro_text, label, ss=None, to=None):
         fmt = "aformat=sample_rates=16000:channel_layouts=mono"
         cut = ["-ss", str(ss), "-to", str(to)] if ss is not None else []
         if tts_mp3(intro_text, intro):
-            cmd = [ffmpeg_bin(), "-y", "-loglevel", "error", "-i", intro] + cut + ["-i", src, "-filter_complex",
+            cmd = [ffmpeg_bin(), "-nostdin", "-y", "-loglevel", "error", "-i", intro] + cut + ["-i", src, "-filter_complex",
                    f"[0:a]{fmt},apad=pad_dur=0.6[a0];[1:a]{fmt}[a1];[a0][a1]concat=n=2:v=0:a=1", "-b:a", "24k", out]
         else:
-            cmd = [ffmpeg_bin(), "-y", "-loglevel", "error"] + cut + ["-i", src, "-ac", "1", "-ar", "16000", "-b:a", "24k", out]
-        c = subprocess.run(cmd, capture_output=True, timeout=900)
+            cmd = [ffmpeg_bin(), "-nostdin", "-y", "-loglevel", "error"] + cut + ["-i", src, "-ac", "1", "-ar", "16000", "-b:a", "24k", out]
+        c = subprocess.run(cmd, capture_output=True, timeout=900, stdin=subprocess.DEVNULL)
         if c.returncode or not os.path.exists(out):
             raise RuntimeError("ffmpeg failed " + c.stderr.decode("utf-8", "replace")[:120])
         slot = next_slot("/4/2", KEEP)
