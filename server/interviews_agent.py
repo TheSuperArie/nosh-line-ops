@@ -182,13 +182,13 @@ def fresh(c, key):
               f"תיאור: {c['desc'][:300]}\n\nאלה כתבות מגוגל חדשות (תאריך | כותרת) שנמצאו בחיפוש לפי הכותרת:\n{lines}\n\n"
               "האם הסרטון הוא ראיון/אמירה חדשה (מהימים האחרונים), או דברים ישנים שהערוץ העלה מחדש - כלומר הכתבות על "
               "אותם דברים בדיוק (אותו אדם, אותה אמירה) פורסמו לפני יותר משבוע ואין כתבות עליהם מהימים האחרונים? "
-              "כתבות על נושא אחר או על אדם אחר לא נחשבות. "
+              "כתבות על נושא אחר או על אדם אחר לא נחשבות. OLD רק אם אותו ראיון/אותה אמירה של אותו אדם דווחה כבר לפני יותר משבוע; דיון או פאנל על נושא שהתחיל לפני כמה ימים (למשל ממשלה שהוקמה בשבוע שעבר) הוא NEW. כשיש ספק - UNKNOWN. "
               "ענה בשורה הראשונה במילה אחת בלבד: NEW או OLD או UNKNOWN, ובשורה השנייה נימוק קצר עם תאריך.")
     t = gemini(prompt, key).strip()
     m = re.search(r"\b(NEW|OLD|UNKNOWN)\b", t)
     word = m.group(1) if m else "UNKNOWN"
-    recent = (datetime.fromtimestamp(c["pub"], IL) - timedelta(days=3)).strftime("%Y-%m-%d")
-    if word == "OLD" and any(d >= recent for d, _ in hits):  # יש כתבות מהימים האחרונים - לא פוסלים
+    recent = (datetime.fromtimestamp(c["pub"], IL) - timedelta(days=10)).strftime("%Y-%m-%d")
+    if word == "OLD" and any(d >= recent for d, _ in hits):  # (16/12) יש כתבות מ-10 הימים האחרונים - לא פוסלים (נושא חם, לא העלאה מחדש)
         word = "UNKNOWN"
     return word, re.sub(r"\s+", " ", t)[:160]
 
