@@ -121,6 +121,19 @@ for c in os.environ.get("INSPECT", "").split(";"):
         if isinstance(v, list):  # רק פריטים קיימים (בהודעות מערכת - רק אלה שהוחלפו בקובץ בתיקייה)
             v = [{"name": x.get("name"), "size": x.get("size"), "mtime": x.get("mtime")} for x in v if x.get("exists")]
         print("CAT dkey", a, k, json.dumps(v, ensure_ascii=False)[:6000])
+    elif c.startswith("sil "):  # sil path1,path2 - מעלה קובץ שקט (0.3 שנ') לכל נתיב, למשל /3/9/22/5/M1005.wav (דריסת הודעת מערכת)
+        import io, uuid, wave
+        buf = io.BytesIO()
+        w = wave.open(buf, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 2400); w.close()
+        for pth in c[4:].split(","):
+            bnd = "----nosh" + uuid.uuid4().hex
+            body = b"".join([f'--{bnd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                             for k, v in (("token", KEY), ("path", "ivr2:" + pth.strip()))]
+                            + [f'--{bnd}\r\nContent-Disposition: form-data; name="file"; filename="s.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode()
+                               + buf.getvalue() + b"\r\n", f"--{bnd}--\r\n".encode()])
+            r = urllib.request.urlopen(urllib.request.Request(API + "UploadFile", data=body,
+                                       headers={"Content-Type": f"multipart/form-data; boundary={bnd}"}), timeout=60)
+            print("CAT sil", pth, r.read().decode("utf-8", "replace")[:300])
     elif c.startswith("raw "):  # raw path - שדות גולמיים ומספר קבצים
         d = call("GetIVR2Dir", path="ivr2:" + c[4:])
         fs = d.get("files") or []
