@@ -15,7 +15,7 @@ jobs:
           import os, time, re
           src = open("server/podqa_agent.py", encoding="utf-8").read()
           src = src[:src.index('\nkey = gemini_key()')]
-          g = {"__name__": "podqa_dbg"}
+          g = {"__name__": "podqa_dbg", "__file__": os.path.abspath("server/podqa_agent.py")}
           exec(compile(src, "podqa_agent.py", "exec"), g)
           g["log"] = lambda *a: print(time.strftime("%H:%M:%S"), *a, flush=True)
           n, m, sub = os.environ["N"], os.environ["M"], os.environ.get("SUB") or "1"
