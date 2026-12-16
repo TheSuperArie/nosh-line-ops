@@ -566,6 +566,10 @@ def cycle_omny(st, key):
 
 def run_job(job, keys):
     """רץ בגיטהאב (intvaudio.yml). job: seg {url,title,desc,name} / full {url,name,station,n}."""
+    if not job.get("url") and job.get("prog"):  # בדיקה ידנית: הפרק/הקטע האחרון של תוכנית ב-Omny
+        c = omny_clips(job["org"], job["prog"], 3)[int(job.get("i") or 0)]
+        job.update(url=c["url"], title=job.get("title") or c["title"], desc=job.get("desc") or c["desc"])
+        print("CLIP", c["title"], c["pub"], round(c["dur"] / 60))
     tmp = os.path.join(tempfile.gettempdir(), "job_" + uuid.uuid4().hex + ".src")
     fetch_file(job["url"], tmp, 200000)
     if job["kind"] == "seg":
