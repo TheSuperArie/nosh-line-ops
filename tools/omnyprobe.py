@@ -19,3 +19,20 @@ for pid in [p for p in (os.environ.get("PROGS") or "").split(",") if p]:
         print("CLIPERR", pid, e); continue
     for c in d.get("Clips", []):
         print("CLIP", prog[:8], "|", c.get("PublishedUtc", "")[:16], "|", round((c.get("DurationSeconds") or 0) / 60, 1), "min |", (c.get("Title") or "")[:80], "|", (c.get("Description") or "")[:80].replace("\n", " "))
+if os.environ.get("RECENT"):  # כל תוכניות החדשות שעלה בהן משהו ביומיים האחרונים
+    import datetime as D
+    since = (D.datetime.utcnow() - D.timedelta(days=2)).isoformat()
+    for org in [o for o in (os.environ.get("RECENT") or "").split(",") if o]:
+        ps = get(f"https://api.omny.fm/orgs/{org}/programs").get("Programs", [])
+        for p in ps:
+            cats = " ".join(p.get("Categories") or [])
+            if not any(k in cats for k in ("News", "Politic")) and cats:
+                continue
+            try:
+                cl = get(f"https://api.omny.fm/orgs/{org}/programs/{p['Id']}/clips?pageSize=6").get("Clips", [])
+            except Exception:
+                continue
+            rec = [c for c in cl if (c.get("PublishedUtc") or "") >= since]
+            if rec:
+                print("RECENT", org[:6], p["Id"], "|", p.get("Name"), "|", len(rec), "|",
+                      "; ".join(f'{c["PublishedUtc"][5:16]} {round((c.get("DurationSeconds") or 0)/60)}m {c.get("Title","")[:40]}' for c in rec[:4]))

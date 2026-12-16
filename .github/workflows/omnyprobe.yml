@@ -11,3 +11,4 @@ jobs:
         env:
           ORGS: ${{ github.event.client_payload.orgs }}
           PROGS: ${{ github.event.client_payload.progs }}
+          RECENT: ${{ github.event.client_payload.recent }}
