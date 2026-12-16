@@ -399,7 +399,7 @@ def in_window(dt):
     return any(a * 60 + b <= m <= c * 60 + d for a, b, c, d in WINDOWS)
 
 
-def find_interviews(mp3, show, station, key):
+def _find_chunk(mp3, show, station, key):
     """Gemini מאזין לתוכנית שלמה ומחזיר ראיונות עם זמני התחלה/סיום (שניות), מהמעניין לפחות."""
     data = base64.b64encode(open(mp3, "rb").read()).decode()
     prompt = (f"זו הקלטה של התוכנית '{show}' ב{station}. מצא את הראיונות עם אורחים (שר, ח\"כ, רב, איש ציבור, מומחה, בכיר, עד) "
@@ -430,6 +430,29 @@ def find_interviews(mp3, show, station, key):
             os.remove(f)
     raise err
 
+
+
+def find_interviews(src, show, station, key, chunk=25 * 60, overlap=4 * 60):
+    """(16/12) בחלקים של 25 דק' (עם חפיפה) - בקשה אחת של שעה וחצי נדחתה ב-'high demand'."""
+    r = subprocess.run([ffmpeg_bin(), "-i", src], capture_output=True, text=True)
+    m = re.search(r"Duration: (\d+):(\d+):(\d+)", r.stderr)
+    total = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else chunk
+    found = []
+    start = 0
+    while start < total - 60:
+        part = src + f".p{start}.mp3"
+        subprocess.run([ffmpeg_bin(), "-y", "-loglevel", "error", "-ss", str(start), "-t", str(chunk + overlap), "-i", src,
+                        "-ac", "1", "-ar", "16000", "-b:a", "16k", part], capture_output=True, timeout=600)
+        try:
+            for x in _find_chunk(part, show, station, key):
+                x["start"], x["end"] = float(x["start"]) + start, float(x["end"]) + start
+                if not any(abs(x["start"] - y["start"]) < 90 for y in found):
+                    found.append(x)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+        start += chunk
+    return sorted(found, key=lambda x: -float(x.get("score") or 0))
 
 def upload_audio(src, intro_text, label, ss=None, to=None):
     """src = קובץ מקומי. מוסיף הקדמה מוקראת, חותך (ss/to בשניות) ומעלה ל-4/2."""
@@ -521,11 +544,7 @@ def cycle_omny(st, key):
             raw = os.path.join(tempfile.gettempdir(), "omnyfull_" + uuid.uuid4().hex)
             try:
                 fetch_file(ep["url"], raw + ".src", 1000000)
-                c = subprocess.run([ffmpeg_bin(), "-y", "-loglevel", "error", "-i", raw + ".src", "-ac", "1", "-ar", "16000",
-                                    "-b:a", "16k", raw + ".mp3"], capture_output=True, timeout=900)
-                if c.returncode:
-                    raise RuntimeError("ffmpeg " + c.stderr.decode("utf-8", "replace")[:100])
-                its = find_interviews(raw + ".mp3", name, station, key)
+                its = find_interviews(raw + ".src", name, station, key)
                 st["seen_omny"].append(ep["id"])
                 save(st)
                 log(f"{station} {name}: {len(its)} interviews found")

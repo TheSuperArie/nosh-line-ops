@@ -34,7 +34,7 @@ jobs:
               a.fetch_file(ep["url"], "/tmp/ep.src", 1000000)
               subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/ep.src", "-ac", "1", "-ar", "16000", "-b:a", "16k", "/tmp/ep.mp3"], check=True)
               print("SIZE", os.path.getsize("/tmp/ep.mp3"))
-              for x in a.find_interviews("/tmp/ep.mp3", name, station, key):
+              for x in a.find_interviews("/tmp/ep.src", name, station, key):
                   print("INT", x)
               raise SystemExit
           if os.environ.get("T103"):
