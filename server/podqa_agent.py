@@ -86,10 +86,10 @@ def download(path):
     return d
 
 
-def upload_audio(path, data, name="a.mp3"):
+def upload_audio(path, data, name="a.mp3", convert=True):
     b = "----nosh" + uuid.uuid4().hex
     parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-             for k, v in (("token", KEY), ("path", path), ("convertAudio", "1"))]
+             for k, v in (("token", KEY), ("path", path)) + ((("convertAudio", "1"),) if convert else ())]
     parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
                  + data + b"\r\n")
     parts.append(f"--{b}--\r\n".encode())
@@ -240,17 +240,14 @@ _assets = {}
 
 
 def silence():
-    """קובץ שקט קצר - דורס את הודעת המערכת M1005 "סוף הודעות" בתיקיות השאלה (16/12)."""
-    p = os.path.join(tempfile.gettempdir(), f"podqa_{uuid.uuid4().hex}.mp3")
-    try:
-        subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "0.3",
-                        "-b:a", "16k", p], check=True, timeout=120, capture_output=True)
-        return open(p, "rb").read()
-    finally:
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+    """קובץ WAV שקט (0.3 שנ', 8kHz) - דורס את הודעת המערכת M1005 "סוף הודעות" בתיקיות השאלה (16/12).
+    עולה בלי convertAudio (עם המרה ימות לא שמר אותו)."""
+    import io, wave
+    buf = io.BytesIO()
+    w = wave.open(buf, "wb")
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 2400)
+    w.close()
+    return buf.getvalue()
 
 
 def asset(name):
@@ -296,7 +293,9 @@ def provision(n, m):
     try:
         sil = asset("silence")
         for sub_ in ("2", "3", "5", "6", "7"):
-            upload_audio(f"ivr2:{b}/{sub_}/M1005.wav", sil, "s.mp3")
+            r = upload_audio(f"ivr2:{b}/{sub_}/M1005.wav", sil, "s.wav", convert=False)
+            if r.get("responseStatus") != "OK":
+                log("silence upload", b, sub_, str(r)[:100])
     except Exception as e:  # noqa: BLE001
         log("silence error", str(e)[:120])
     # (15:46) בפרק: מקש 0 -> הקלטת שאלה, סולמית -> תפריט הסדרה, 8 לא פעיל
