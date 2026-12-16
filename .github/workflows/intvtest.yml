@@ -22,7 +22,7 @@ jobs:
           for it in items:
               print("CLS", "YES" if it["vid"] in yes else " - ", it["ch"], "|", it["title"][:90])
           for c in json.loads(os.environ.get("CHECK") or "[]"):
-              c.setdefault("desc", "")
+              c.setdefault("desc", ""); c.setdefault("pub", 1765790952)
               print("HITS", a.news_hits(c["title"])[:8]); print("FRESH", c["title"][:60], "=>", a.fresh(c, key))
           for it in [i for i in items if i["vid"] in yes][:6]:
               print("FRESH", it["title"][:60], "=>", a.fresh(it, key))

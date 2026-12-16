@@ -7,7 +7,7 @@
 שם tools/interviews.py בודק אורך (4-90 דק') ומעלה (כותרת + ערוץ מוקראים לפני). עד DAY_MAX ביום (נספר מ-interviews_state.json).
 לוג: ivr2:/AgentCode/interviews_status.txt. בשבת לא רץ (מנהל הסוכנים עוצר)."""
 import base64, html, json, os, re, subprocess, tempfile, time, urllib.parse, urllib.request, uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 try:
     from zoneinfo import ZoneInfo
 except ImportError:  # פייתון 3.8
@@ -130,10 +130,12 @@ def classify(items, key):
     """מחזיר set של vid שהם ראיון/שיחה עם אדם."""
     lines = "\n".join(f'{i["vid"]} | {i["ch"]} | {i["title"]} | {i["desc"][:160]}' for i in items)
     prompt = ("לפניך סרטונים שעלו היום בערוצי חדשות ישראליים ביוטיוב (מזהה | ערוץ | כותרת | תחילת תיאור).\n"
-              "סמן את אלה שהם ראיון או שיחה עם אדם מסוים (פוליטיקאי, איש ציבור, מומחה, עד, פרשן שמתראיין, נאום/דברים "
-              "של אדם בתוך שיחה באולפן או ברדיו), גם אם המילה 'ראיון' לא מופיעה - למשל כותרת בסגנון 'פלוני: \"...\"' "
-              "או 'השר X תוקף...' כשזה קטע שבו הוא מדבר. לא לסמן: כתבה/דיווח של כתב, מהדורה, שידור חי, תקציר, "
-              "פרומו, קליפ, ספורט, תרבות ובידור, דרשה/שיעור תורה.\n"
+              "סמן רק את אלה שהם ראיון או שיחה בנושאי חדשות, פוליטיקה, ביטחון, חברה או ציבור חרדי - עם אדם מסוים "
+              "(פוליטיקאי, שר, חבר כנסת, רב, איש ציבור, מומחה, פרשן שמתראיין, עד לאירוע), גם אם המילה 'ראיון' לא מופיעה - "
+              "למשל 'פלוני: \"...\"' או 'השר X תוקף/חושף/מגיב' כשזה קטע שבו הוא עצמו מדבר.\n"
+              "לא לסמן: כתבה או דיווח של כתב, מהדורה, שידור חי, תקציר, פינה/תוכנית שלמה של רדיו (כותרת עם שם תוכנית ותאריך), "
+              "פרומו, קליפ, סיפורי חיים ו'מסע אישי', לייפסטייל, אוכל, אופנה ודוגמנות, ידוענים, תרבות ובידור, ספורט, "
+              "דרשה או שיעור תורה.\n"
               'החזר JSON בלבד: {"interviews": ["<מזהה>", ...]}\n\n' + lines)
     t = gemini(prompt, key, json_out=True)
     m = re.search(r"\{.*\}", t, re.S)
@@ -174,7 +176,7 @@ def fresh(c, key):
     if not hits:
         return "UNKNOWN", "no news results"
     lines = "\n".join(f"{d} | {t}" for d, t in hits)
-    prompt = (f"היום {datetime.now(IL):%Y-%m-%d}. הערוץ '{c['ch']}' העלה היום ליוטיוב סרטון בשם:\n{c['title']}\n"
+    prompt = (f"הערוץ '{c['ch']}' העלה ליוטיוב ב-{datetime.fromtimestamp(c['pub'], IL):%Y-%m-%d} סרטון בשם:\n{c['title']}\n"
               f"תיאור: {c['desc'][:300]}\n\nאלה כתבות מגוגל חדשות (תאריך | כותרת) שנמצאו בחיפוש לפי הכותרת:\n{lines}\n\n"
               "האם הסרטון הוא ראיון/אמירה חדשה (מהימים האחרונים), או דברים ישנים שהערוץ העלה מחדש - כלומר הכתבות על "
               "אותם דברים בדיוק (אותו אדם, אותה אמירה) פורסמו לפני יותר משבוע ואין כתבות עליהם מהימים האחרונים? "
@@ -182,7 +184,11 @@ def fresh(c, key):
               "ענה בשורה הראשונה במילה אחת בלבד: NEW או OLD או UNKNOWN, ובשורה השנייה נימוק קצר עם תאריך.")
     t = gemini(prompt, key).strip()
     m = re.search(r"\b(NEW|OLD|UNKNOWN)\b", t)
-    return (m.group(1) if m else "UNKNOWN"), re.sub(r"\s+", " ", t)[:160]
+    word = m.group(1) if m else "UNKNOWN"
+    recent = (datetime.fromtimestamp(c["pub"], IL) - timedelta(days=3)).strftime("%Y-%m-%d")
+    if word == "OLD" and any(d >= recent for d, _ in hits):  # יש כתבות מהימים האחרונים - לא פוסלים
+        word = "UNKNOWN"
+    return word, re.sub(r"\s+", " ", t)[:160]
 
 
 # ---------- RSS ----------
