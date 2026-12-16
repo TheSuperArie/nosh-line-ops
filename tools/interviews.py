@@ -83,12 +83,22 @@ def candidates(today):
 
 
 def duration(vid):
-    try:
-        r = subprocess.run(["yt-dlp", "--cookies", "/tmp/cookies.txt", "--skip-download", "--no-warnings", "--print", "%(duration)s",
-                            "https://www.youtube.com/watch?v=" + vid], capture_output=True, text=True, timeout=120)
-        return float((r.stdout.strip().splitlines() or ["0"])[-1])
-    except Exception:  # noqa: BLE001
-        return 0
+    """(16/12) עם כמה לקוחות (כמו patriots.py) - בלקוח ברירת המחדל yt-dlp החזיר לפעמים כלום."""
+    for cookies, client in [(True, None), (True, "web_safari"), (True, "mweb"), (True, "tv"), (False, None), (False, "tv")]:
+        cmd = ["yt-dlp", "--skip-download", "--no-warnings", "--print", "%(duration)s"]
+        if client:
+            cmd += ["--extractor-args", f"youtube:player_client={client}"]
+        if cookies:
+            cmd += ["--cookies", "/tmp/cookies.txt"]
+        try:
+            r = subprocess.run(cmd + ["https://www.youtube.com/watch?v=" + vid], capture_output=True, text=True, timeout=120)
+            d = float((r.stdout.strip().splitlines() or ["0"])[-1] or 0)
+            if d > 0:
+                return d
+            print(f"::warning title=DUR {client or 'default'} cookies={cookies}::{(r.stderr or r.stdout).strip()[-250:]}")
+        except Exception as e:  # noqa: BLE001
+            print("DUR error", client, e)
+    return 0
 
 
 def spoken(c):
@@ -124,7 +134,7 @@ def main():
             break
         d = duration(c["vid"])
         print("DUR", c["vid"], d)
-        if MIN_SEC <= d <= MAX_SEC:
+        if MIN_SEC <= d <= MAX_SEC or (d == 0 and os.environ.get("VIDS")):  # (16/12) השרת כבר בחר; אורך לא ידוע -> מעלים
             pick.append(c)
     print(f"::notice title=INTERVIEWS42::{len(cands)} מועמדים, נבחרו {len(pick)}: " + " / ".join(c["title"][:50] for c in pick))
     if DRY or not pick:
