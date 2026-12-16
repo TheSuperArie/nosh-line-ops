@@ -114,6 +114,10 @@ for c in os.environ.get("INSPECT", "").split(";"):
     elif c.startswith("names "):  # names path - כל שמות הקבצים + תאריך
         d = call("GetIVR2Dir", path="ivr2:" + c[6:])
         print("CAT names", c[6:], [(f.get("name"), f.get("mtime")) for f in d.get("files") or []])
+    elif c.startswith("dkey "):  # dkey path|key - ערך של שדה בתשובת GetIVR2Dir (למשל messages / mutedMessages / msgDescriptions)
+        a, k = c[5:].split("|", 1)
+        d = call("GetIVR2Dir", path="ivr2:" + a)
+        print("CAT dkey", a, k, json.dumps(d.get(k), ensure_ascii=False)[:6000])
     elif c.startswith("raw "):  # raw path - שדות גולמיים ומספר קבצים
         d = call("GetIVR2Dir", path="ivr2:" + c[4:])
         fs = d.get("files") or []
