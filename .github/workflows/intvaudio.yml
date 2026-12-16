@@ -1,0 +1,35 @@
+name: intvaudio
+# (16/12) ראיונות מגלצ/כאן: השרת (interviews_agent) שולח לכאן קטע מוכן (seg) או תוכנית שלמה (full) -
+# כאן: הורדה, Gemini מוצא ראיונות (full), חיתוך, הקראת כותרת והעלאה ל-4/2. בשרת של קציר ffmpeg נתקע על זה.
+on:
+  repository_dispatch:
+    types: [intvaudio]
+concurrency:
+  group: intvaudio-${{ github.run_id }}
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: |
+          sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y ffmpeg >/dev/null
+          pip install -q edge-tts
+      - name: run
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          GK: ${{ secrets.GEMINI_API_KEY_2 }}
+          GK2: ${{ secrets.GEMINI_API_KEY }}
+          JOB: ${{ github.event.client_payload.job }}
+          INTV_JOB: "1"
+        run: |
+          cd server && python3 - <<'PY'
+          import json, os, interviews_agent as a
+          a.ffmpeg_bin = lambda: "ffmpeg"
+          keys = [k.strip() for k in (os.environ.get("GK"), os.environ.get("GK2")) if k and k.strip()]
+          job = json.loads(os.environ["JOB"])
+          print("JOB", job.get("kind"), job.get("name"), job.get("title", "")[:60])
+          a.run_job(job, keys)
+          PY

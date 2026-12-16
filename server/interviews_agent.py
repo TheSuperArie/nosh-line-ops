@@ -47,9 +47,14 @@ FALLBACK = re.compile(r"ריאיון|ראיון|בריאיון|בראיון|מת
 STATUS = []
 
 
+JOBMODE = bool(os.environ.get("INTV_JOB"))  # (16/12) ריצה בגיטהאב (intvaudio.yml): רק הדפסה, לא דורסים את קובץ הסטטוס של השרת
+
+
 def log(*a):
     line = datetime.now(IL).strftime("%d/%m %H:%M") + " " + " ".join(str(x) for x in a)
     print("[interviews]", line, flush=True)
+    if JOBMODE:
+        return
     STATUS.append(line)
     del STATUS[:-80]
     try:
@@ -94,8 +99,8 @@ def read_json(path, default):
         return default
 
 
-def dispatch(payload):
-    body = json.dumps({"event_type": "interviews", "client_payload": payload}).encode()
+def dispatch(payload, event="interviews"):
+    body = json.dumps({"event_type": event, "client_payload": payload}).encode()
     req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/dispatches", data=body, method="POST", headers={
         "Authorization": "Bearer " + download("ivr2:/AgentCode/gh.txt"), "Accept": "application/vnd.github+json",
         "Content-Type": "application/json", "User-Agent": "nosh-line"})
@@ -533,23 +538,15 @@ def cycle_omny(st, key):
             if len(got) >= cap or cid not in by:
                 continue
             it = by[cid]
-            tmp = os.path.join(tempfile.gettempdir(), "omnyseg_" + uuid.uuid4().hex + ".mp3")
-            try:
-                fetch_file(it["url"], tmp)
-                d = re.split(r"[:•.]", it["desc"])[0].strip()[:160]
-                t0 = it["title"].strip(' "')
-                intro = re.sub(r"[\"״“”]", "", f"{t0}. {d}. מתוך {name}.")
-                if upload_audio(tmp, intro, f"{name} | {it['title']}"):
-                    got.append(cid)
-                    save(st)
+            try:  # (16/12) ההורדה וה-ffmpeg בגיטהאב - בשרת של קציר (20% מעבד) ffmpeg נתקע/קרס על קבצי Omny
+                dispatch({"job": json.dumps({"kind": "seg", "url": it["url"], "title": it["title"], "desc": it["desc"],
+                                             "name": name}, ensure_ascii=False)}, "intvaudio")
+                got.append(cid)
+                save(st)
+                log(f"omny seg sent to GitHub: {name} | {it['title'][:60]}")
             except Exception as e:  # noqa: BLE001
-                log("omny seg upload failed", it["title"][:50], str(e)[:100])
-            finally:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
-    for org, prog, name, station in OMNY_FULL:  # תוכניות שלמות -> Gemini חותך
-        if not key or time.time() < st.get("full_backoff", 0):
-            break
+                log("omny seg dispatch failed", str(e)[:100])
+    for org, prog, name, station in OMNY_FULL:  # תוכניות שלמות -> בגיטהאב: Gemini מוצא ראיונות וחותך 2
         try:
             eps = [c for c in omny_clips(org, prog, 4) if c["pub"].date() == today and c["dur"] >= 20 * 60
                    and c["id"] not in st["seen_omny"]]
@@ -557,29 +554,45 @@ def cycle_omny(st, key):
             log("omny fetch failed", name, str(e)[:80])
             continue
         for ep in eps[:1]:
-            raw = os.path.join(tempfile.gettempdir(), "omnyfull_" + uuid.uuid4().hex)
             try:
-                fetch_file(ep["url"], raw + ".src", 1000000)
-                its = find_interviews(raw + ".src", name, station, key)
+                dispatch({"job": json.dumps({"kind": "full", "url": ep["url"], "name": name, "station": station,
+                                             "n": PER_PROG}, ensure_ascii=False)}, "intvaudio")
                 st["seen_omny"].append(ep["id"])
                 save(st)
-                log(f"{station} {name}: {len(its)} interviews found")
-                for x in its[:PER_PROG]:
-                    ss, to = max(0, float(x["start"]) - 3), float(x["end"]) + 2
-                    intro = re.sub(r"[\"״“”]", "", f"{x.get('guest', '')} {('על ' + x['topic']) if x.get('topic') else ''}. מתוך {name} ב{station}.")
-                    try:
-                        upload_audio(raw + ".src", intro, f"{name} | {x.get('guest', '')} | {x.get('topic', '')}", ss, to)
-                    except Exception as e:  # noqa: BLE001
-                        log("cut upload failed", name, str(e)[:100])
+                log(f"omny full sent to GitHub: {station} {name} ({round(ep['dur'] / 60)} min)")
             except Exception as e:  # noqa: BLE001
-                log("omny full failed", name, str(e)[:120])
-                if "demand" in str(e) or "quota" in str(e).lower():
-                    st["full_backoff"] = time.time() + 40 * 60  # Gemini עמוס - מנסים שוב בעוד 40 דק'
-                    save(st)
-            finally:
-                for f in (raw + ".src", raw + ".mp3"):
-                    if os.path.exists(f):
-                        os.remove(f)
+                log("omny full dispatch failed", name, str(e)[:100])
+
+
+def run_job(job, keys):
+    """רץ בגיטהאב (intvaudio.yml). job: seg {url,title,desc,name} / full {url,name,station,n}."""
+    tmp = os.path.join(tempfile.gettempdir(), "job_" + uuid.uuid4().hex + ".src")
+    fetch_file(job["url"], tmp, 200000)
+    if job["kind"] == "seg":
+        t0 = job["title"].strip(' "')
+        d = re.split(r"[:•.]", job.get("desc") or "")[0].strip()[:160]
+        intro = re.sub(r"[\"״“”]", "", f"{t0}. {d}. מתוך {job['name']}.")
+        upload_audio(tmp, intro, f"{job['name']} | {t0}")
+        return
+    its, err = None, None
+    for attempt in range(6):  # Gemini עמוס לפעמים - מנסים בסבלנות, עם שני המפתחות
+        for key in keys:
+            try:
+                its = find_interviews(tmp, job["name"], job["station"], key)
+                break
+            except Exception as e:  # noqa: BLE001
+                err = e
+        if its is not None:
+            break
+        log("gemini busy, waiting", attempt, str(err)[:80])
+        time.sleep(60 * (attempt + 1))
+    if its is None:
+        raise err
+    log(f"{job['station']} {job['name']}: {len(its)} interviews", [(x.get('guest'), x.get('start'), x.get('end'), x.get('score')) for x in its])
+    for x in its[:int(job.get("n") or 2)]:
+        ss, to = max(0, float(x["start"]) - 3), float(x["end"]) + 2
+        intro = re.sub(r"[\"״“”]", "", f"{x.get('guest', '')} {('על ' + x['topic']) if x.get('topic') else ''}. מתוך {job['name']} ב{job['station']}.")
+        upload_audio(tmp, intro, f"{job['name']} | {x.get('guest', '')} | {x.get('topic', '')}", ss, to)
 
 
 def cycle103(st, key):
