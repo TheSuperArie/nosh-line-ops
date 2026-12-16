@@ -11,12 +11,32 @@ jobs:
         with: {ref: "${{ github.event.client_payload.ref || 'main' }}"}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
+      - run: sudo apt-get -qq update >/dev/null; sudo apt-get -qq install -y ffmpeg >/dev/null
       - run: |
           cd server && python3 - <<'PY'
           import json, os, interviews_agent as a
           a.log = lambda *x: print("LOG", *x)
           key = (os.environ.get("GK") or os.environ.get("GK2")).strip()
           import datetime as D
+          if os.environ.get("OMNY"):
+              import subprocess, datetime as D
+              a.ffmpeg_bin = lambda: "ffmpeg"
+              for org, prog, name, cap in a.OMNY_SEG:
+                  cl = a.omny_clips(org, prog, 20)
+                  td = [c for c in cl if c["pub"].date() == D.datetime.now(a.IL).date()]
+                  print("SEG", name, len(cl), "today", len(td), "in window", sum(a.in_window(c["pub"]) for c in td))
+                  items = [{"id": c["id"], "title": c["title"], "desc": c["desc"], "prog": name} for c in td if a.in_window(c["pub"])]
+                  yes = a.classify103(items, key) if items else []
+                  for i in items: print("SEGI", "YES" if i["id"] in yes else " - ", i["title"][:70])
+              org, prog, name, station = [x for x in a.OMNY_FULL if x[2] == os.environ["OMNY"]][0]
+              ep = a.omny_clips(org, prog, 2)[0]
+              print("EP", ep["title"], ep["pub"], round(ep["dur"] / 60))
+              a.fetch_file(ep["url"], "/tmp/ep.src", 1000000)
+              subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/ep.src", "-ac", "1", "-ar", "16000", "-b:a", "16k", "/tmp/ep.mp3"], check=True)
+              print("SIZE", os.path.getsize("/tmp/ep.mp3"))
+              for x in a.find_interviews("/tmp/ep.mp3", name, station, key):
+                  print("INT", x)
+              raise SystemExit
           if os.environ.get("T103"):
               allit = []
               for k, n, src in a.PROG103:
@@ -48,3 +68,4 @@ jobs:
           CHECK: ${{ github.event.client_payload.check }}
           DAY: ${{ github.event.client_payload.day }}
           T103: ${{ github.event.client_payload.t103 }}
+          OMNY: ${{ github.event.client_payload.omny }}
