@@ -15,18 +15,20 @@ jobs:
           import json, os, interviews_agent as a
           a.log = lambda *x: print("LOG", *x)
           key = (os.environ.get("GK") or os.environ.get("GK2")).strip()
-          items = a.today_items()
+          import datetime as D
+          items = a.today_items(D.date.fromisoformat(os.environ["DAY"]) if os.environ.get("DAY") else None)
           print("TODAY", len(items))
           yes = a.classify(items, key) if items else set()
           for it in items:
               print("CLS", "YES" if it["vid"] in yes else " - ", it["ch"], "|", it["title"][:90])
           for c in json.loads(os.environ.get("CHECK") or "[]"):
               c.setdefault("desc", "")
-              print("FRESH", c["title"][:60], "=>", a.fresh(c, key))
-          for it in [i for i in items if i["vid"] in yes][:4]:
+              print("HITS", a.news_hits(c["title"])[:8]); print("FRESH", c["title"][:60], "=>", a.fresh(c, key))
+          for it in [i for i in items if i["vid"] in yes][:6]:
               print("FRESH", it["title"][:60], "=>", a.fresh(it, key))
           PY
         env:
           GK: ${{ secrets.GEMINI_API_KEY }}
           GK2: ${{ secrets.GEMINI_API_KEY_2 }}
           CHECK: ${{ github.event.client_payload.check }}
+          DAY: ${{ github.event.client_payload.day }}

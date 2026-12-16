@@ -1,7 +1,8 @@
 """(16/12) ראיונות -> שלוחה 4/2, מהשרת (לא תלוי בשעות הלא-אמינות של cron בגיטהאב).
 כל 20 דקות (07:00-23:40): קורא את ה-RSS של ערוצי החדשות ביוטיוב, לוקח סרטונים חדשים של היום (לא shorts),
 שולח את הכותרות (+ תחילת התיאור) ל-Gemini שמחליט מה מהם ראיון/שיחה עם אדם (לא רק לפי המילה "ראיון").
-לכל מועמד: בדיקת טריות עם חיפוש בגוגל (Gemini + google_search) - ראיון ישן שהערוץ העלה מחדש = נפסל.
+לכל מועמד: בדיקת טריות - חיפוש הכותרת בגוגל חדשות (RSS) ו-Gemini משווה תאריכים: ראיון ישן שהערוץ העלה מחדש = נפסל.
+(חיפוש מובנה של Gemini - google_search - לא זמין במפתח החינמי.)
 מאגר המועמדים מדורג לפי צפיות לשעה; פעם ב-80 דקות נשלח הכי טוב ל-GitHub (event interviews, payload vids),
 שם tools/interviews.py בודק אורך (4-90 דק') ומעלה (כותרת + ערוץ מוקראים לפני). עד DAY_MAX ביום (נספר מ-interviews_state.json).
 לוג: ivr2:/AgentCode/interviews_status.txt. בשבת לא רץ (מנהל הסוכנים עוצר)."""
@@ -139,22 +140,55 @@ def classify(items, key):
     return set(json.loads(m.group(0) if m else t).get("interviews") or [])
 
 
+def news_hits(title):
+    """כתבות בגוגל חדשות על אותו נושא: [(תאריך, כותרת)] - כדי לדעת מתי הדברים נאמרו לראשונה."""
+    t = re.split(r"\s+[|I]\s+", title)[0]
+    t = re.sub(r"[\"'״“”׳:!?.,()\[\]#|]", " ", t)
+    words = [w for w in t.split() if len(w) > 1][:9]
+    out = []
+    for n in (len(words), 6, 4):  # קודם כל הכותרת, ואם אין תוצאות - פחות מילים
+        if n < 3 or n > len(words):
+            continue
+        q = urllib.parse.quote(" ".join(words[:n]))
+        try:
+            x = curl(f"https://news.google.com/rss/search?q={q}&hl=he&gl=IL&ceid=IL:he", timeout=40)
+        except Exception as e:  # noqa: BLE001
+            log("news search failed", str(e)[:80])
+            return out
+        for it in re.findall(r"<item>(.*?)</item>", x, re.S)[:25]:
+            tt = html.unescape(re.search(r"<title>(.*?)</title>", it, re.S).group(1))
+            pd = re.search(r"<pubDate>(.*?)</pubDate>", it)
+            try:
+                d = datetime.strptime(pd.group(1)[5:16], "%d %b %Y").strftime("%Y-%m-%d")
+            except Exception:  # noqa: BLE001
+                continue
+            out.append((d, tt[:120]))
+        if out:
+            break
+    return sorted(out)
+
+
 def fresh(c, key):
-    """NEW / OLD / UNKNOWN - האם זה ראיון חדש או ראיון ישן שהועלה מחדש."""
-    prompt = (f"הערוץ '{c['ch']}' העלה היום ({datetime.now(IL):%d/%m/%Y}) ליוטיוב סרטון בשם:\n{c['title']}\n"
-              f"תיאור: {c['desc'][:400]}\n\n"
-              "חפש ברשת: האם זה ראיון חדש (שודר בשלושת הימים האחרונים) או ראיון/אמירה ישנה (משבוע שעבר או לפני כן) "
-              "שהערוץ העלה מחדש? בדוק מתי הדברים האלה נאמרו לראשונה לפי כתבות חדשות. "
-              "ענה בשורה הראשונה במילה אחת בלבד: NEW או OLD או UNKNOWN, ובשורה השנייה נימוק קצר עם תאריך אם מצאת.")
-    t = gemini(prompt, key, search=True).strip()
-    word = (re.search(r"\b(NEW|OLD|UNKNOWN)\b", t) or [None, "UNKNOWN"])[1]
-    return word, re.sub(r"\s+", " ", t)[:160]
+    """NEW / OLD / UNKNOWN - האם זה ראיון חדש או ראיון ישן שהערוץ העלה מחדש (לפי תאריכי כתבות בגוגל חדשות)."""
+    hits = news_hits(c["title"])
+    if not hits:
+        return "UNKNOWN", "no news results"
+    lines = "\n".join(f"{d} | {t}" for d, t in hits)
+    prompt = (f"היום {datetime.now(IL):%Y-%m-%d}. הערוץ '{c['ch']}' העלה היום ליוטיוב סרטון בשם:\n{c['title']}\n"
+              f"תיאור: {c['desc'][:300]}\n\nאלה כתבות מגוגל חדשות (תאריך | כותרת) שנמצאו בחיפוש לפי הכותרת:\n{lines}\n\n"
+              "האם הסרטון הוא ראיון/אמירה חדשה (מהימים האחרונים), או דברים ישנים שהערוץ העלה מחדש - כלומר הכתבות על "
+              "אותם דברים בדיוק (אותו אדם, אותה אמירה) פורסמו לפני יותר משבוע ואין כתבות עליהם מהימים האחרונים? "
+              "כתבות על נושא אחר או על אדם אחר לא נחשבות. "
+              "ענה בשורה הראשונה במילה אחת בלבד: NEW או OLD או UNKNOWN, ובשורה השנייה נימוק קצר עם תאריך.")
+    t = gemini(prompt, key).strip()
+    m = re.search(r"\b(NEW|OLD|UNKNOWN)\b", t)
+    return (m.group(1) if m else "UNKNOWN"), re.sub(r"\s+", " ", t)[:160]
 
 
 # ---------- RSS ----------
-def today_items():
+def today_items(today=None):
     out = []
-    today = datetime.now(IL).date()
+    today = today or datetime.now(IL).date()
     for ch, cname in CHANNELS.items():
         try:
             x = curl("https://www.youtube.com/feeds/videos.xml?channel_id=" + ch, timeout=40)
