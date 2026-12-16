@@ -12,5 +12,6 @@ for page in [p for p in (os.environ.get("PAGES") or "").split(" ") if p]:
         seen.add(m.group(1))
         after = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " | ", pg[m.end():m.end() + 900])))
         print("SEG", m.group(1), m.group(2), "::", after[:260])
+        if len(seen) <= 2: print("RAW", re.sub(r"\s+", " ", pg[m.start():m.start() + 2500]))
         if len(seen) > 14:
             break
