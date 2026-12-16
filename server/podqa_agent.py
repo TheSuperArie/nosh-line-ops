@@ -90,7 +90,7 @@ def upload_audio(path, data, name="a.mp3", convert=True):
     b = "----nosh" + uuid.uuid4().hex
     parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
              for k, v in (("token", KEY), ("path", path)) + ((("convertAudio", "1"),) if convert else ())]
-    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: {"audio/wav" if name.endswith(".wav") and not convert else "application/octet-stream"}\r\n\r\n'.encode()
                  + data + b"\r\n")
     parts.append(f"--{b}--\r\n".encode())
     req = urllib.request.Request(API + "UploadFile", data=b"".join(parts), headers={"Content-Type": f"multipart/form-data; boundary={b}"})
@@ -294,8 +294,8 @@ def provision(n, m):
         sil = asset("silence")
         for sub_ in ("2", "3", "5", "6", "7"):
             r = upload_audio(f"ivr2:{b}/{sub_}/M1005.wav", sil, "s.wav", convert=False)
-            if r.get("responseStatus") != "OK":
-                log("silence upload", b, sub_, str(r)[:100])
+            if r.get("responseStatus") != "OK" or sub_ == "2" and b.endswith("/11"):
+                log("silence upload", b, sub_, re.sub(r"[^\w:./ -]", " ", str(r))[:120])
     except Exception as e:  # noqa: BLE001
         log("silence error", str(e)[:120])
     # (15:46) בפרק: מקש 0 -> הקלטת שאלה, סולמית -> תפריט הסדרה, 8 לא פעיל
