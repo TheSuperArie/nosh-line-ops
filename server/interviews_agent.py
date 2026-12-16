@@ -455,7 +455,7 @@ def _find_chunk(mp3, show, station, key, dur=0):
         json.dump(body, open(f, "w"))
         try:
             r = json.loads(curl(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
-                                data_file=f, headers=["Content-Type: application/json"], timeout=600) or "{}")
+                                data_file=f, headers=["Content-Type: application/json"], timeout=240) or "{}")
             if "error" in r:
                 raise RuntimeError(str(r["error"].get("message"))[:150])
             t = "".join(p.get("text", "") for p in r["candidates"][0]["content"]["parts"])
@@ -610,7 +610,7 @@ def run_job(job, keys):
         upload_audio(tmp, intro, f"{job['name']} | {t0}")
         return
     its, err = None, None
-    for attempt in range(6):  # Gemini עמוס לפעמים - מנסים בסבלנות, עם שני המפתחות
+    for attempt in range(4):  # Gemini עמוס לפעמים - מנסים בסבלנות, עם שני המפתחות
         for key in keys:
             try:
                 its = find_interviews(tmp, job["name"], job["station"], key)
