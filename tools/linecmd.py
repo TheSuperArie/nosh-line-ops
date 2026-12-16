@@ -134,6 +134,12 @@ for c in os.environ.get("INSPECT", "").split(";"):
             r = urllib.request.urlopen(urllib.request.Request(API + "UploadFile", data=body,
                                        headers={"Content-Type": f"multipart/form-data; boundary={bnd}"}), timeout=60)
             print("CAT sil", pth, r.read().decode("utf-8", "replace")[:300])
+    elif c.startswith("b64grep "):  # b64grep path|needle - קובץ קוד בבסיס 64 (AgentCode): כמה פעמים מופיע הטקסט + גודל
+        import base64 as _b
+        a, ndl = c[8:].split("|", 1)
+        t = call("GetTextFile", what="ivr2:" + a).get("contents") or ""
+        raw = _b.b64decode(t[4:]).decode("utf-8", "replace") if t.startswith("B64:") else t
+        print("CAT b64grep", a, len(raw), raw.count(ndl))
     elif c.startswith("raw "):  # raw path - שדות גולמיים ומספר קבצים
         d = call("GetIVR2Dir", path="ivr2:" + c[4:])
         fs = d.get("files") or []
