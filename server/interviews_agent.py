@@ -301,24 +301,19 @@ def ffmpeg_bin():
 
 
 def tts_mp3(text, path):
-    try:
-        import edge_tts
-    except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts"], capture_output=True, timeout=600)
-        import importlib, site
-        importlib.invalidate_caches()
-        for d in site.getsitepackages() + [site.getusersitepackages()]:
-            if d not in sys.path:
-                sys.path.append(d)
-        import edge_tts
-    for i in range(4):
+    """(16/12) edge-tts בתהליך נפרד עם timeout - ב-asyncio בתוך הסוכן זה נתקע פעם אחת לחצי שעה."""
+    for i in range(3):
         try:
-            asyncio.run(asyncio.wait_for(edge_tts.Communicate(text, VOICE).save(path), 60))
-            if os.path.getsize(path) > 1000:
+            r = subprocess.run([sys.executable, "-m", "edge_tts", "--voice", VOICE, "--text", text, "--write-media", path],
+                               capture_output=True, text=True, timeout=90)
+            if r.returncode == 0 and os.path.exists(path) and os.path.getsize(path) > 1000:
                 return True
+            log("tts retry", i, (r.stderr or r.stdout)[-80:])
+        except subprocess.TimeoutExpired:
+            log("tts retry", i, "timeout")
         except Exception as e:  # noqa: BLE001
-            log("tts retry", i, str(e)[:60])
-        time.sleep(10 * (i + 1))
+            log("tts retry", i, repr(e)[:80])
+        time.sleep(15 * (i + 1))
     return False
 
 
