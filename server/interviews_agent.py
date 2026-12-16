@@ -1,0 +1,265 @@
+"""(16/12) ראיונות -> שלוחה 4/2, מהשרת (לא תלוי בשעות הלא-אמינות של cron בגיטהאב).
+כל 20 דקות (07:00-23:40): קורא את ה-RSS של ערוצי החדשות ביוטיוב, לוקח סרטונים חדשים של היום (לא shorts),
+שולח את הכותרות (+ תחילת התיאור) ל-Gemini שמחליט מה מהם ראיון/שיחה עם אדם (לא רק לפי המילה "ראיון").
+לכל מועמד: בדיקת טריות עם חיפוש בגוגל (Gemini + google_search) - ראיון ישן שהערוץ העלה מחדש = נפסל.
+מאגר המועמדים מדורג לפי צפיות לשעה; פעם ב-80 דקות נשלח הכי טוב ל-GitHub (event interviews, payload vids),
+שם tools/interviews.py בודק אורך (4-90 דק') ומעלה (כותרת + ערוץ מוקראים לפני). עד DAY_MAX ביום (נספר מ-interviews_state.json).
+לוג: ivr2:/AgentCode/interviews_status.txt. בשבת לא רץ (מנהל הסוכנים עוצר)."""
+import base64, html, json, os, re, subprocess, tempfile, time, urllib.parse, urllib.request, uuid
+from datetime import datetime
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # פייתון 3.8
+    from backports.zoneinfo import ZoneInfo
+
+API = "https://www.call2all.co.il/ym/api/"
+KEY = os.environ.get("YM_TOKEN", "").strip().strip("'\"").strip()
+IL = ZoneInfo("Asia/Jerusalem")
+REPO = "TheSuperArie/nosh-line-ops"
+DIR = os.path.dirname(os.path.abspath(__file__))
+STATE = os.path.join(DIR, "interviews_agent_state.json")
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash"]
+EVERY = 20 * 60          # בדיקת RSS
+GAP = 80 * 60            # מרווח מינימלי בין שליחות ל-GitHub
+DAY_MAX = 6
+HOURS = (7, 24)
+CHANNELS = {  # מזהה ערוץ -> איך הקריין קורא לו (כמו ב-tools/interviews.py)
+    "UCKEImtWikw9usC1pl_9m1nQ": "ערוץ 14",
+    "UC_HwfTAcjBESKZRJq6BTCpg": "כאן חדשות",
+    "UCvQmPpU20hw1Trss_CVwaew": "חדשות 13",
+    "UCisowXt5wZkp2sR3rFh9lnQ": "איי עשרים וארבע ניוז",
+    "UCW4jrUdKsLeZ42v0oonhMXA": "103 אף אם",
+    "UCdURFUatW3GUF_0k1F0tcxA": "ערוץ 7",
+    "UCKK1JzwJzAVVJToQ4ezjDtg": "כיכר השבת",
+    "UCK_gGpOaavwBZ9I4rmWs_QQ": "רדיו קול ברמה",
+    "UCpSSzrovhI4fA2PQNItecUA": "וויי נט",
+    "UCeF6zU4ao8B0HSkHe-ceA3w": "מקור ראשון",
+}
+NOT = re.compile(r"שידור חי|התוכנית המלאה|התכנית המלאה|מהדורת|#shorts|פרומו|טריילר|\blive\b", re.I)
+# גיבוי כש-Gemini לא זמין: מילים של ראיון + כותרת בסגנון "פלוני: '...'"
+FALLBACK = re.compile(r"ריאיון|ראיון|בריאיון|בראיון|מתראיינ|מראיינ|שובר שתיקה|שוברת שתיקה|באולפן|בשיחה עם|משוחח|בשיחה|interview"
+                      r"|^[^:|]{3,40}:\s*[\"'״“]", re.I)
+
+STATUS = []
+
+
+def log(*a):
+    line = datetime.now(IL).strftime("%d/%m %H:%M") + " " + " ".join(str(x) for x in a)
+    print("[interviews]", line, flush=True)
+    STATUS.append(line)
+    del STATUS[:-80]
+    try:
+        ym("UploadTextFile", what="ivr2:/AgentCode/interviews_status.txt", contents="\n".join(STATUS))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def curl(url, data_file=None, headers=(), timeout=60):
+    cmd = ["curl", "-sSL", "-m", str(timeout), "-A", "Mozilla/5.0"]
+    for h in headers:
+        cmd += ["-H", h]
+    if data_file:
+        cmd += ["--data-binary", "@" + data_file]
+    r = subprocess.run(cmd + [url], capture_output=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.decode("utf-8", "replace")[:200])
+    return r.stdout.decode("utf-8", "replace")
+
+
+def ym(name, **p):
+    p["token"] = KEY
+    req = urllib.request.Request(API + name, data=urllib.parse.urlencode(p).encode())
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def download(path):
+    q = urllib.parse.urlencode({"token": KEY, "path": path})
+    with urllib.request.urlopen(API + "DownloadFile?" + q, timeout=60) as r:
+        d = r.read()
+    if d.startswith(b"B64:"):
+        d = base64.b64decode(d[4:])
+    return d.decode("utf-8", "replace").strip()
+
+
+def read_json(path, default):
+    try:
+        t = ym("GetTextFile", what=path).get("contents")
+        return json.loads(t) if t else default
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def dispatch(payload):
+    body = json.dumps({"event_type": "interviews", "client_payload": payload}).encode()
+    req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/dispatches", data=body, method="POST", headers={
+        "Authorization": "Bearer " + download("ivr2:/AgentCode/gh.txt"), "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json", "User-Agent": "nosh-line"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        return r.status
+
+
+# ---------- Gemini ----------
+def gemini(prompt, key, json_out=False, search=False):
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096,
+                                 **({"responseMimeType": "application/json"} if json_out else {})}}
+    if search:
+        body["tools"] = [{"google_search": {}}]
+    err = None
+    for i, model in enumerate(MODELS):
+        f = os.path.join(tempfile.gettempdir(), f"intv_{uuid.uuid4().hex}.json")
+        json.dump(body, open(f, "w"))
+        try:
+            r = json.loads(curl(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
+                                data_file=f, headers=["Content-Type: application/json"], timeout=180) or "{}")
+            if "error" in r:
+                raise RuntimeError(str(r["error"].get("message"))[:150])
+            return "".join(p.get("text", "") for p in r["candidates"][0]["content"]["parts"])
+        except Exception as e:  # noqa: BLE001
+            err = e
+            log("gemini", model, "failed:", str(e)[:100])
+            time.sleep(2 + 3 * i)
+        finally:
+            os.remove(f)
+    raise err
+
+
+def classify(items, key):
+    """מחזיר set של vid שהם ראיון/שיחה עם אדם."""
+    lines = "\n".join(f'{i["vid"]} | {i["ch"]} | {i["title"]} | {i["desc"][:160]}' for i in items)
+    prompt = ("לפניך סרטונים שעלו היום בערוצי חדשות ישראליים ביוטיוב (מזהה | ערוץ | כותרת | תחילת תיאור).\n"
+              "סמן את אלה שהם ראיון או שיחה עם אדם מסוים (פוליטיקאי, איש ציבור, מומחה, עד, פרשן שמתראיין, נאום/דברים "
+              "של אדם בתוך שיחה באולפן או ברדיו), גם אם המילה 'ראיון' לא מופיעה - למשל כותרת בסגנון 'פלוני: \"...\"' "
+              "או 'השר X תוקף...' כשזה קטע שבו הוא מדבר. לא לסמן: כתבה/דיווח של כתב, מהדורה, שידור חי, תקציר, "
+              "פרומו, קליפ, ספורט, תרבות ובידור, דרשה/שיעור תורה.\n"
+              'החזר JSON בלבד: {"interviews": ["<מזהה>", ...]}\n\n' + lines)
+    t = gemini(prompt, key, json_out=True)
+    m = re.search(r"\{.*\}", t, re.S)
+    return set(json.loads(m.group(0) if m else t).get("interviews") or [])
+
+
+def fresh(c, key):
+    """NEW / OLD / UNKNOWN - האם זה ראיון חדש או ראיון ישן שהועלה מחדש."""
+    prompt = (f"הערוץ '{c['ch']}' העלה היום ({datetime.now(IL):%d/%m/%Y}) ליוטיוב סרטון בשם:\n{c['title']}\n"
+              f"תיאור: {c['desc'][:400]}\n\n"
+              "חפש ברשת: האם זה ראיון חדש (שודר בשלושת הימים האחרונים) או ראיון/אמירה ישנה (משבוע שעבר או לפני כן) "
+              "שהערוץ העלה מחדש? בדוק מתי הדברים האלה נאמרו לראשונה לפי כתבות חדשות. "
+              "ענה בשורה הראשונה במילה אחת בלבד: NEW או OLD או UNKNOWN, ובשורה השנייה נימוק קצר עם תאריך אם מצאת.")
+    t = gemini(prompt, key, search=True).strip()
+    word = (re.search(r"\b(NEW|OLD|UNKNOWN)\b", t) or [None, "UNKNOWN"])[1]
+    return word, re.sub(r"\s+", " ", t)[:160]
+
+
+# ---------- RSS ----------
+def today_items():
+    out = []
+    today = datetime.now(IL).date()
+    for ch, cname in CHANNELS.items():
+        try:
+            x = curl("https://www.youtube.com/feeds/videos.xml?channel_id=" + ch, timeout=40)
+        except Exception as e:  # noqa: BLE001
+            log("rss failed", cname, str(e)[:80])
+            continue
+        for e in re.findall(r"<entry>(.*?)</entry>", x, re.S):
+            if "/shorts/" in e:
+                continue
+            m = re.search(r"<yt:videoId>(.*?)<", e)
+            if not m:
+                continue
+            title = html.unescape(re.search(r"<title>(.*?)</title>", e, re.S).group(1)).strip()
+            pub = datetime.fromisoformat(re.search(r"<published>(.*?)<", e).group(1)).astimezone(IL)
+            if pub.date() != today or NOT.search(title):
+                continue
+            d = re.search(r"<media:description>(.*?)</media:description>", e, re.S)
+            views = int((re.search(r'views="(\d+)"', e) or [0, 0])[1])
+            out.append({"vid": m.group(1), "title": title, "ch": cname, "pub": pub.timestamp(), "views": views,
+                        "desc": re.sub(r"\s+", " ", html.unescape(d.group(1))).strip() if d else ""})
+    return out
+
+
+def load():
+    try:
+        return json.load(open(STATE))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save(st):
+    json.dump(st, open(STATE, "w"), ensure_ascii=False)
+
+
+def cycle(st, key):
+    day = datetime.now(IL).strftime("%Y-%m-%d")
+    if st.get("day") != day:
+        st.clear()
+        st.update({"day": day, "seen": [], "pool": {}, "sent": [], "last_sent": 0})
+    items = today_items()
+    for it in items:  # עדכון צפיות למועמדים שכבר במאגר
+        if it["vid"] in st["pool"]:
+            st["pool"][it["vid"]]["views"] = it["views"]
+    new = [it for it in items if it["vid"] not in st["seen"]]
+    if new:
+        try:
+            yes = classify(new, key) if key else None
+        except Exception as e:  # noqa: BLE001
+            log("classify failed, fallback regex:", str(e)[:80])
+            yes = None
+        if yes is None:
+            yes = {it["vid"] for it in new if FALLBACK.search(it["title"])}
+        for it in new:
+            st["seen"].append(it["vid"])
+            if it["vid"] not in yes:
+                continue
+            word, why = ("UNKNOWN", "no key")
+            if key:
+                try:
+                    word, why = fresh(it, key)
+                except Exception as e:  # noqa: BLE001
+                    word, why = "UNKNOWN", "check failed " + str(e)[:60]
+            log(f"candidate [{word}] {it['ch']} | {it['title'][:70]} | {it['vid']} | {why[:100]}")
+            if word != "OLD":
+                st["pool"][it["vid"]] = it
+        log(f"checked {len(new)} new videos, pool {len(st['pool'])}")
+    save(st)
+
+    done = set(read_json("ivr2:/AgentCode/interesting_done.json", []))
+    got = read_json("ivr2:/AgentCode/interviews_state.json", {}).get(day, [])
+    pool = [c for v, c in st["pool"].items() if v not in done and v not in st["sent"]]
+    if not pool or len(got) >= DAY_MAX or time.time() - st["last_sent"] < GAP:
+        return
+    now = time.time()
+    best = max(pool, key=lambda c: c["views"] / max(1.0, (now - c["pub"]) / 3600))
+    try:
+        dispatch({"vids": json.dumps([{k: best[k] for k in ("vid", "title", "ch")}], ensure_ascii=False)})
+        st["sent"].append(best["vid"])
+        st["last_sent"] = now
+        save(st)
+        log(f"sent to upload ({len(got) + 1}/{DAY_MAX}): {best['ch']} | {best['title'][:70]} | {best['vid']}")
+    except Exception as e:  # noqa: BLE001
+        log("dispatch failed:", str(e)[:100])
+
+
+def main():
+    st = load()
+    key = ""
+    log("started")
+    while True:
+        h = datetime.now(IL).hour
+        if HOURS[0] <= h < HOURS[1]:
+            if not key:
+                try:
+                    key = download("ivr2:/AgentCode/gemini.txt")
+                    if key.startswith("{"):
+                        key = ""
+                except Exception:  # noqa: BLE001
+                    key = ""
+            try:
+                cycle(st, key)
+            except Exception as e:  # noqa: BLE001
+                log("cycle error:", str(e)[:150])
+        time.sleep(EVERY)
+
+
+if __name__ == "__main__":
+    main()

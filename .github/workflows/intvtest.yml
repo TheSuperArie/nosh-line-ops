@@ -1,0 +1,32 @@
+name: intvtest
+# בדיקה של server/interviews_agent.py בלי להעלות/לשלוח: סיווג RSS של היום + בדיקת טריות למזהים ב-payload
+on:
+  repository_dispatch:
+    types: [intvtest]
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: |
+          cd server && python3 - <<'PY'
+          import json, os, interviews_agent as a
+          a.log = lambda *x: print("LOG", *x)
+          key = (os.environ.get("GK2") or os.environ.get("GK")).strip()
+          items = a.today_items()
+          print("TODAY", len(items))
+          yes = a.classify(items, key) if items else set()
+          for it in items:
+              print("CLS", "YES" if it["vid"] in yes else " - ", it["ch"], "|", it["title"][:90])
+          for c in json.loads(os.environ.get("CHECK") or "[]"):
+              c.setdefault("desc", "")
+              print("FRESH", c["title"][:60], "=>", a.fresh(c, key))
+          for it in [i for i in items if i["vid"] in yes][:4]:
+              print("FRESH", it["title"][:60], "=>", a.fresh(it, key))
+          PY
+        env:
+          GK: ${{ secrets.GEMINI_API_KEY }}
+          GK2: ${{ secrets.GEMINI_API_KEY_2 }}
+          CHECK: ${{ github.event.client_payload.check }}
