@@ -420,14 +420,33 @@ def in_window(dt):
     return any(a * 60 + b <= m <= c * 60 + d for a, b, c, d in WINDOWS)
 
 
-def _find_chunk(mp3, show, station, key):
+def to_sec(v):
+    if isinstance(v, (int, float)):
+        return float(v)
+    parts = [float(p) for p in str(v).strip().split(":")]
+    sec = 0.0
+    for p_ in parts:
+        sec = sec * 60 + p_
+    return sec
+
+
+def audio_dur(path):
+    r = subprocess.run([ffmpeg_bin(), "-nostdin", "-i", path], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    m = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr)
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0
+
+
+def _find_chunk(mp3, show, station, key, dur=0):
     """Gemini מאזין לתוכנית שלמה ומחזיר ראיונות עם זמני התחלה/סיום (שניות), מהמעניין לפחות."""
     data = base64.b64encode(open(mp3, "rb").read()).decode()
-    prompt = (f"זו הקלטה של התוכנית '{show}' ב{station}. מצא את הראיונות עם אורחים (שר, ח\"כ, רב, איש ציבור, מומחה, בכיר, עד) "
-              "בנושאי חדשות, פוליטיקה, ביטחון, חברה או ציבור חרדי. לא: מהדורות חדשות, פרסומות, שירים, דיבור של המגישים בלבד, ספורט, תרבות.\\n"
-              "לכל ראיון: start ו-end בשניות מתחילת ההקלטה (התחל מעט לפני שהמגיש מציג את האורח, וסיים כשהשיחה איתו מסתיימת), "
-              "guest = שם ותפקיד האורח, topic = על מה דיבר (משפט קצר), score = עד כמה מעניין 1-10.\\n"
-              'החזר JSON בלבד: {"interviews": [{"start": 0, "end": 0, "guest": "", "topic": "", "score": 0}]} ממוין מהמעניין ביותר.')
+    mins = f"{int(dur // 60)}:{int(dur % 60):02d}" if dur else "?"
+    prompt = (f"זו הקלטה של התוכנית '{show}' ב{station}, באורך {mins} דקות. מצא את הראיונות עם אורחים (שר, ח\"כ, רב, איש ציבור, "
+              "מומחה, בכיר, עד) בנושאי חדשות, פוליטיקה, ביטחון, חברה או ציבור חרדי. לא: מהדורות חדשות, פרסומות, שירים, "
+              "דיבור של המגישים בלבד, ספורט, תרבות.\n"
+              f"לכל ראיון: start ו-end כמחרוזות 'MM:SS' מתחילת ההקלטה הזו (בין 00:00 ל-{mins}), התחל מעט לפני שהמגיש מציג את האורח "
+              "וסיים כשהשיחה איתו מסתיימת. ראיון שנחתך בתחילת או בסוף ההקלטה - לא לכלול. "
+              "guest = שם ותפקיד האורח, topic = על מה דיבר (משפט קצר), score = עד כמה מעניין 1-10.\n"
+              'החזר JSON בלבד: {"interviews": [{"start": "MM:SS", "end": "MM:SS", "guest": "", "topic": "", "score": 0}]} ממוין מהמעניין ביותר.')
     body = {"contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": "audio/mp3", "data": data}}, {"text": prompt}]}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 4096, "responseMimeType": "application/json"}}
     err = None
@@ -442,7 +461,17 @@ def _find_chunk(mp3, show, station, key):
             t = "".join(p.get("text", "") for p in r["candidates"][0]["content"]["parts"])
             m = re.search(r"\{.*\}", t, re.S)
             its = json.loads(m.group(0) if m else t).get("interviews") or []
-            return [x for x in its if float(x.get("end", 0)) - float(x.get("start", 0)) >= 150]
+            out = []
+            for x in its:
+                try:
+                    x["start"], x["end"] = to_sec(x.get("start")), to_sec(x.get("end"))
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= x["start"] < x["end"] and x["end"] - x["start"] >= 150 and (not dur or x["end"] <= dur + 5):
+                    out.append(x)
+                else:
+                    log("dropped bad times", x.get("guest"), x.get("start"), x.get("end"), "dur", dur)
+            return out
         except Exception as e:  # noqa: BLE001
             err = e
             log("gemini audio", model, "failed:", str(e)[:100])
@@ -453,11 +482,9 @@ def _find_chunk(mp3, show, station, key):
 
 
 
-def find_interviews(src, show, station, key, chunk=25 * 60, overlap=4 * 60):
-    """(16/12) בחלקים של 25 דק' (עם חפיפה) - בקשה אחת של שעה וחצי נדחתה ב-'high demand'."""
-    r = subprocess.run([ffmpeg_bin(), "-nostdin", "-i", src], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    m = re.search(r"Duration: (\d+):(\d+):(\d+)", r.stderr)
-    total = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else chunk
+def find_interviews(src, show, station, key, chunk=20 * 60, overlap=5 * 60):
+    """(16/12) בחלקים של 20 דק' (חפיפה 5) - בקשה אחת ארוכה נדחתה, וזמנים בהקלטה ארוכה יצאו לא אמינים."""
+    total = audio_dur(src) or chunk
     found = []
     start = 0
     while start < total - 60:
@@ -465,15 +492,16 @@ def find_interviews(src, show, station, key, chunk=25 * 60, overlap=4 * 60):
         subprocess.run([ffmpeg_bin(), "-nostdin", "-y", "-loglevel", "error", "-ss", str(start), "-t", str(chunk + overlap), "-i", src,
                         "-ac", "1", "-ar", "16000", "-b:a", "16k", part], capture_output=True, timeout=600, stdin=subprocess.DEVNULL)
         try:
-            for x in _find_chunk(part, show, station, key):
-                x["start"], x["end"] = float(x["start"]) + start, float(x["end"]) + start
-                if not any(abs(x["start"] - y["start"]) < 90 for y in found):
+            for x in _find_chunk(part, show, station, key, audio_dur(part)):
+                x["start"], x["end"] = x["start"] + start, x["end"] + start
+                if not any(abs(x["start"] - y["start"]) < 120 or abs(x["end"] - y["end"]) < 120 for y in found):
                     found.append(x)
         finally:
             if os.path.exists(part):
                 os.remove(part)
         start += chunk
     return sorted(found, key=lambda x: -float(x.get("score") or 0))
+
 
 def upload_audio(src, intro_text, label, ss=None, to=None):
     """src = קובץ מקומי. מוסיף הקדמה מוקראת, חותך (ss/to בשניות) ומעלה ל-4/2."""
@@ -489,13 +517,16 @@ def upload_audio(src, intro_text, label, ss=None, to=None):
         c = subprocess.run(cmd, capture_output=True, timeout=900, stdin=subprocess.DEVNULL)
         if c.returncode or not os.path.exists(out):
             raise RuntimeError("ffmpeg failed " + c.stderr.decode("utf-8", "replace")[:120])
+        d = audio_dur(out)
+        if d < 90:  # (16/12) חיתוך שיצא ריק/קצר (זמנים שגויים) - לא מעלים
+            raise RuntimeError(f"cut too short ({d:.0f}s)")
         slot = next_slot("/4/2", KEEP)
         res = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:/4/2/{slot}.wav",
                               "-F", "convertAudio=1", "-F", f"file=@{out};filename={slot}.mp3", API + "UploadFile"],
                              capture_output=True, text=True).stdout
         if '"OK"' not in res:
             raise RuntimeError("upload failed " + res[:150])
-        log(f"uploaded -> /4/2/{slot}: {label[:80]}")
+        log(f"uploaded -> /4/2/{slot}: {label[:80]} ({d / 60:.1f} min)")
         return True
     finally:
         for f in (intro, out):
@@ -596,7 +627,10 @@ def run_job(job, keys):
     for x in its[:int(job.get("n") or 2)]:
         ss, to = max(0, float(x["start"]) - 3), float(x["end"]) + 2
         intro = re.sub(r"[\"״“”]", "", f"{x.get('guest', '')} {('על ' + x['topic']) if x.get('topic') else ''}. מתוך {job['name']} ב{job['station']}.")
-        upload_audio(tmp, intro, f"{job['name']} | {x.get('guest', '')} | {x.get('topic', '')}", ss, to)
+        try:
+            upload_audio(tmp, intro, f"{job['name']} | {x.get('guest', '')} | {x.get('topic', '')}", ss, to)
+        except Exception as e:  # noqa: BLE001
+            log("cut/upload failed", x.get("guest"), str(e)[:100])
 
 
 def cycle103(st, key):
