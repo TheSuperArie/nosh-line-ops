@@ -147,10 +147,11 @@ def classify(items, key):
               "תיעוד גולמי קצר בלי כתב (למשל 'תיעוד:' של מצלמת אבטחה, 'הגעת הפצוע'), "
               "פרומו, קליפ, סיפורי חיים ו'מסע אישי', לייפסטייל, אוכל, אופנה ודוגמנות, ידוענים, תרבות ובידור, מוזיקה, ספורט, "
               "דרשה או שיעור תורה.\n"
-              'החזר JSON בלבד: {"interviews": ["<מזהה>", ...]}\n\n' + lines)
+              'החזר JSON בלבד, ראיונות וכתבות יחד: {"picks": ["<מזהה>", ...]}\n\n' + lines)
     t = gemini(prompt, key, json_out=True)
     m = re.search(r"\{.*\}", t, re.S)
-    return set(json.loads(m.group(0) if m else t).get("interviews") or [])
+    d = json.loads(m.group(0) if m else t)
+    return set(d.get("picks") or d.get("interviews") or [])
 
 
 def news_hits(title):
