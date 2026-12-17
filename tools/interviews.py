@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 API = "https://www.call2all.co.il/ym/api/"
 KEY = os.environ.get("YM_TOKEN", "").strip()
 IL = ZoneInfo("Asia/Jerusalem")
-FOLDER = "/4/2"
+FOLDER = "/4/1"  # (17/12) ראיונות וכתבות עברו ל-4/1, ערוץ הכנסת ל-4/2
 DONE = "ivr2:/AgentCode/interesting_done.json"
 STATE = "ivr2:/AgentCode/interviews_state.json"
 PER_RUN = int(os.environ.get("PER_RUN") or 2)

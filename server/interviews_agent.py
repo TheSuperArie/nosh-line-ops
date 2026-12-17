@@ -1,4 +1,4 @@
-"""(16/12) ראיונות -> שלוחה 4/2, מהשרת (לא תלוי בשעות הלא-אמינות של cron בגיטהאב).
+"""(16/12) ראיונות -> שלוחה 4/1, מהשרת (לא תלוי בשעות הלא-אמינות של cron בגיטהאב).
 כל 20 דקות (07:00-23:40): קורא את ה-RSS של ערוצי החדשות ביוטיוב, לוקח סרטונים חדשים של היום (לא shorts),
 שולח את הכותרות (+ תחילת התיאור) ל-Gemini שמחליט מה מהם ראיון/שיחה עם אדם (לא רק לפי המילה "ראיון").
 לכל מועמד: בדיקת טריות - חיפוש הכותרת בגוגל חדשות (RSS) ו-Gemini משווה תאריכים: ראיון ישן שהערוץ העלה מחדש = נפסל.
@@ -23,7 +23,7 @@ MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash"]
 EVERY = 20 * 60          # בדיקת RSS
 GAP = 30 * 60            # מרווח מינימלי בין שליחות ל-GitHub (16/12: ביקש הרבה יותר ראיונות)
 DAY_MAX = 15
-KEEP = 80                # כמה קבצים נשמרים ב-4/2 (16/12: עשרות ביום מכל התחנות)
+KEEP = 80                # כמה קבצים נשמרים ב-4/1 (16/12: עשרות ביום מכל התחנות)
 HOURS = (7, 24)
 CHANNELS = {  # מזהה ערוץ -> איך הקריין קורא לו (כמו ב-tools/interviews.py)
     "UCKEImtWikw9usC1pl_9m1nQ": "ערוץ 14",
@@ -388,13 +388,13 @@ def upload103(it):
         c = subprocess.run(cmd, capture_output=True, timeout=900, stdin=subprocess.DEVNULL)
         if c.returncode or not os.path.exists(out):
             raise RuntimeError("ffmpeg failed " + c.stderr.decode("utf-8", "replace")[:120])
-        slot = next_slot("/4/2", KEEP)
-        res = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:/4/2/{slot}.wav",
+        slot = next_slot("/4/1", KEEP)
+        res = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:/4/1/{slot}.wav",
                               "-F", "convertAudio=1", "-F", f"file=@{out};filename={slot}.mp3", API + "UploadFile"],
                              capture_output=True, text=True).stdout
         if '"OK"' not in res:
             raise RuntimeError("upload failed " + res[:150])
-        log(f"103 uploaded -> /4/2/{slot}: {it['prog']} | {it['title'][:60]}")
+        log(f"103 uploaded -> /4/1/{slot}: {it['prog']} | {it['title'][:60]}")
         return True
     finally:
         for f in (raw, intro, out):
@@ -520,13 +520,13 @@ def upload_audio(src, intro_text, label, ss=None, to=None):
         d = audio_dur(out)
         if d < 90:  # (16/12) חיתוך שיצא ריק/קצר (זמנים שגויים) - לא מעלים
             raise RuntimeError(f"cut too short ({d:.0f}s)")
-        slot = next_slot("/4/2", KEEP)
-        res = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:/4/2/{slot}.wav",
+        slot = next_slot("/4/1", KEEP)
+        res = subprocess.run(["curl", "-sS", "-m", "1800", "-F", f"token={KEY}", "-F", f"path=ivr2:/4/1/{slot}.wav",
                               "-F", "convertAudio=1", "-F", f"file=@{out};filename={slot}.mp3", API + "UploadFile"],
                              capture_output=True, text=True).stdout
         if '"OK"' not in res:
             raise RuntimeError("upload failed " + res[:150])
-        log(f"uploaded -> /4/2/{slot}: {label[:80]} ({d / 60:.1f} min)")
+        log(f"uploaded -> /4/1/{slot}: {label[:80]} ({d / 60:.1f} min)")
         return True
     finally:
         for f in (intro, out):

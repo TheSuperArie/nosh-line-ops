@@ -1,6 +1,6 @@
 name: intvaudio
 # (16/12) ראיונות מגלצ/כאן: השרת (interviews_agent) שולח לכאן קטע מוכן (seg) או תוכנית שלמה (full) -
-# כאן: הורדה, Gemini מוצא ראיונות (full), חיתוך, הקראת כותרת והעלאה ל-4/2. בשרת של קציר ffmpeg נתקע על זה.
+# כאן: הורדה, Gemini מוצא ראיונות (full), חיתוך, הקראת כותרת והעלאה ל-4/1. בשרת של קציר ffmpeg נתקע על זה.
 on:
   repository_dispatch:
     types: [intvaudio]
