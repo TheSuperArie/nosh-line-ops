@@ -1361,7 +1361,7 @@ def review(a: dict, wk: dict, fresh: bool = False) -> dict:
     else:
         chk = code_check(paras, ref, sub) if ref else {"cov": 1, "miss": [], "extra": []}
         fixes, notes = [], []
-        if GEMINI_KEY and ref:
+        if GEMINI_KEY and ref and os.environ.get("COLUMNS_AI") == "1":  # 18/12: AI כבוי (מחק פסקאות אמיתיות אצל כספית)
             hints = (f"{chk['cov']:.0%} of the website text is in EXTRACTED"
                      + ("; paragraphs not found on the website (junk?): " + ", ".join(f"P{k}" for k in chk["extra"][:20])
                         if chk["extra"] and reliable else ""))
@@ -1475,7 +1475,12 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     for it in chosen:
         a = None
         if it.get("url"):
-            a = get_article(it["url"], il=any(s[0] in NEEDS_IL for w in WRITERS if w[0] == it["writer"] for s in w[2]))
+            for t in range(3):  # 18/12: בשבע לא ענה כמה דקות - 4 טורים נפלו בשקט. מנסים שוב
+                a = get_article(it["url"], il=any(s[0] in NEEDS_IL for w in WRITERS if w[0] == it["writer"] for s in w[2]))
+                if a and not a.get("err") and status_of(a) == 1:
+                    break
+                print(f"::warning title=FETCH {it['writer']}::try {t} failed: {str((a or {}).get('err', ''))[:120]} status={status_of(a) if a else None}", flush=True)
+                time.sleep(20)
         else:  # לא עלה בזמן הסריקה - בודקים שוב
             srcs = next((w[2] for w in WRITERS if w[0] == it["writer"]), [])
             found = find_columns(it["writer"], srcs, since)
@@ -1492,7 +1497,10 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     order = {p: i for i, p in enumerate(PAPER_ORDER)}
     arts.sort(key=lambda a: (order.get(a["paper"], 99), [w[0] for w in WRITERS].index(a["writer"]) if a["writer"] in [w[0] for w in WRITERS] else 99))
     recs = []
-    for a in arts:  # בדיקה ותיקון לפני הבנייה (בכל בנייה; בכפתור הבדיקה - מחדש בלי זיכרון)
+    for a in arts:  # 18/12: בלי בדיקה אוטומטית בבנייה - רק בבדיקה (V) ידנית/של Claude
+        if not check:
+            a["h"] = hashlib.sha1("\n".join(a["paras"]).encode()).hexdigest()[:12]
+            continue
         try:
             recs.append(review(a, wk, fresh=check))
         except Exception as e:  # noqa: BLE001  בדיקה שנכשלה לא עוצרת את הקובץ
@@ -1569,7 +1577,7 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     btn_css = ("display:inline-block;padding:10px 22px;border-radius:24px;color:#fff;font-weight:bold;"
                "font-size:16px;text-decoration:none;margin-left:8px")
     check_btn = ""
-    if CLICK_URL:
+    if CLICK_URL and os.environ.get("COLUMNS_CHECK_BTN") == "1":  # 18/12: כפתור הבדיקה הוסר
         cv = f"{w}|{','.join(it['id'] for it in chosen)}|{fmt}|V"
         clink = f"{CLICK_URL}?k=cols&id={quote(cv)}&s={sign(w, 'check')}"
         check_btn = (f'<p style="margin:14px 0 2px"><a href="{html.escape(clink)}" style="{btn_css};background:#7a5c2e">🔍 בדוק שוב ותקן</a></p>'
@@ -1629,7 +1637,10 @@ def auto_run(arg: str) -> None:
         if not wk or not wk.get("items"):
             return
     last = _last_build(wk)
-    if kind == "autocheck":
+    if kind == "autocheck":  # 18/12: בוטל - Claude בודק בעצמו בשישי ב-11:00
+        print(f"::notice title=AUTOCHECK::disabled (Claude checks at 11:00)", flush=True)
+        return
+    if kind == "autocheck_old":
         if last:  # אריה כבר בחר: בדיקה מלאה של הבחירה שלו → "מתוקן" או "נבדק ✓" במייל
             ids, fmt = last
             print(f"::notice title=AUTOCHECK::{week} his build {fmt} {len(ids)} cols", flush=True)
