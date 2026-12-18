@@ -305,7 +305,46 @@ def body_paragraphs(page: str, ld: dict) -> list:
                difflib.SequenceMatcher(None, n, re.sub(r"\W+", "", q)).ratio() > 0.9)) for q in clean[-12:]):
             continue
         clean.append(p)
-    return clean
+    return fix_glued_heads(clean, page)
+
+
+def fix_glued_heads(paras: list, page: str) -> list:
+    """18/12 (כספית): במיזוג articleBody כותרת ביניים (h3) נדבקה לתחילת פסקה ("לאן נעלמו הגייסות של נפתלי נקפוץ אחורה...")
+    או נוצר קטע "כותרת + תחילת הפסקה הבאה". מפרידים לכותרת §§ ומוחקים כפילויות."""
+    m = re.search(r"<article\b.*?</article>", page or "", re.S)
+    blk = m.group(0) if m else (page or "")
+    heads = []
+    for inner in re.findall(r"<h[34]\b[^>]*>(.*?)</h[34]>", blk, re.S):
+        t = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", inner))).strip()
+        if t and len(t.split()) <= 8:
+            heads.append(t)
+    if not heads:
+        return paras
+    out = list(paras)
+    for hd in heads:
+        rx = re.compile(r"^" + r"\s+".join(map(re.escape, hd.split())) + r"[\s.:–-]+(?=\S)")
+        for i, p in enumerate(out):
+            if p.startswith("§§"):
+                continue
+            mm = rx.match(p)
+            if not mm:
+                continue
+            rest = p[mm.end():].strip()
+            nr = _norm(rest)[:40]
+            dup = next((j for j, q in enumerate(out) if j != i and not q.startswith("§§") and len(nr) >= 30 and _norm(q).startswith(nr)), None)
+            others = [j for j, q in enumerate(out) if q.startswith("§§") and _norm(q) == _norm(hd)]
+            if dup is not None:  # "כותרת + תחילת הפסקה הבאה" - הקטע מיותר, הכותרת לפני הפסקה המלאה
+                out[i] = ""
+                if not others:
+                    out.insert(dup, "§§" + hd)
+            else:
+                for j in others:
+                    out[j] = ""
+                out[i:i + 1] = ["§§" + hd, rest]
+            print(f"  (glued subhead fixed: {hd})", flush=True)
+            break
+        out = [x for x in out if x]
+    return out
 
 
 def get_article(url: str, il: bool = False) -> dict:
