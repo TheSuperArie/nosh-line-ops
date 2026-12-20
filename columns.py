@@ -33,13 +33,15 @@ RECIPIENTS = [GMAIL_USER] + [a.strip() for a in _ALSO.split(",") if "@" in a and
 _GRP = (os.environ.get("COLUMNS_GROUP", "") + "," + _CFG.get("group", "")).replace("\n", ",").replace(";", ",")
 GROUP = list(dict.fromkeys(a.strip() for a in _GRP.split(",") if "@" in a and a.strip().lower() != GMAIL_USER.lower()))
 # מנויים קבועים (20/12): מקבלים כל שישי אוטומטית רק כותבים מסוימים, בלי מייל בחירה.
-# secret COLUMNS_SUBS = שורה לכל מנוי: כתובת=כותב, כותב[|A4]   (ברירת מחדל חוברת A5)
+# secret COLUMNS_SUBS = שורה לכל מנוי: כתובת=כותב, כותב[|A4][|notoc]   (ברירת מחדל חוברת A5 עם תוכן עניינים)
 SUBS = []
 for _l in os.environ.get("COLUMNS_SUBS", "").replace("\r", "").replace(";", "\n").split("\n"):
     if "=" in _l and "@" in _l.split("=", 1)[0]:
         _a, _w = _l.split("=", 1)
-        _w, _, _f = _w.partition("|")
-        SUBS.append((_a.strip(), [x.strip() for x in _w.split(",") if x.strip()], "A4" if _f.strip().upper() == "A4" else "A5"))
+        _w, *_f = _w.split("|")
+        _f = {x.strip().upper() for x in _f}
+        SUBS.append((_a.strip(), [x.strip() for x in _w.split(",") if x.strip()], "A4" if "A4" in _f else "A5",
+                     not ({"NOTOC", "בלי תוכן"} & _f)))
 SUB_NOTE = "נשלח אליך אוטומטית מאריה כל יום שישי בבוקר. שבת שלום!"
 BCC_CHUNK = 90  # ג'ימייל דרך SMTP: עד 100 נמענים להודעה (ועד ~500 ביום)
 _il_ok = None
@@ -889,6 +891,7 @@ def file_mail(msgid: str, keep_inbox: bool = False) -> None:
 
 def send_mail(subject: str, body_html: str, attachment: str | None = None, to: str | None = None,
               bcc: list | None = None, keep_inbox: bool = False, label: bool = True) -> None:
+    """attachment = נתיב אחד או רשימת נתיבים."""
     msg = EmailMessage()
     msg["Message-ID"] = make_msgid(domain="gmail.com")
     msg["From"] = f"טורי סוף השבוע <{GMAIL_USER}>"
@@ -899,9 +902,9 @@ def send_mail(subject: str, body_html: str, attachment: str | None = None, to: s
     msg.set_content("המייל הזה מוצג כ-HTML.")
     msg.add_alternative(f'<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6">{body_html}</div>',
                         subtype="html")
-    if attachment:
-        with open(attachment, "rb") as f:
-            msg.add_attachment(f.read(), maintype="application", subtype="pdf", filename=os.path.basename(attachment))
+    for att in ([attachment] if isinstance(attachment, str) else (attachment or [])):
+        with open(att, "rb") as f:
+            msg.add_attachment(f.read(), maintype="application", subtype="pdf", filename=os.path.basename(att))
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
         s.login(GMAIL_USER, GMAIL_PASS)
         s.send_message(msg)
@@ -1020,7 +1023,7 @@ def do_scan(arg: str) -> None:
 
 def send_subs(week: str, late: bool = False) -> None:
     """מנויים קבועים: לכל מנוי שעוד לא קיבל השבוע - חוברת רק עם הכותבים שלו. late = לחפש שוב כותבים שלא עלו בסריקה."""
-    for addr, writers, fmt in SUBS:
+    for addr, writers, fmt, toc_on in SUBS:
         state = load_state()
         wk = state.get("weeks", {}).get(week) or {}
         if addr in wk.get("subs_sent", []) or not wk.get("items"):
@@ -1055,7 +1058,7 @@ def send_subs(week: str, late: bool = False) -> None:
             continue
         print(f"::notice title=SUB::{week} {fmt} {len(ids)} cols -> subscriber", flush=True)
         try:
-            do_build(f"{week}|{','.join(ids)}|{fmt}", auto=True, note=SUB_NOTE, to_addr=addr)
+            do_build(f"{week}|{','.join(ids)}|{fmt}" + ("" if toc_on else "|X"), auto=True, note=SUB_NOTE, to_addr=addr)
         except Exception as e:  # noqa: BLE001  מנוי שנכשל לא עוצר את השאר
             print(f"::warning title=SUB::{type(e).__name__}: {e}", flush=True)
 
@@ -1147,7 +1150,7 @@ def _short(t: str, n: int) -> str:
 
 
 def build_html(arts: list, fmt: str, title: str, hdate: str, fri: date, pad: int = 0, lvl: int = 0,
-               cover_only: bool = False) -> str:
+               cover_only: bool = False, toc_on: bool = True) -> str:
     head_title = f"טורי סוף השבוע · {title}" if title else "טורי סוף השבוע"
     css = CSS_COMMON + (CSS_A5 if fmt == "A5" else CSS_A4).replace("TITLE", head_title.replace('"', ""))
     fs, maxc, dense = TOC_LEVELS[min(lvl, len(TOC_LEVELS) - 1)]
@@ -1168,6 +1171,11 @@ def build_html(arts: list, fmt: str, title: str, hdate: str, fri: date, pad: int
              f'<h1>טורי סוף השבוע</h1><div class="parsha">{esc(title)}</div>'
              f'<div class="dates">{esc(hdate)} · {fri:%d.%m.%Y}</div>'
              f'<div class="toc">{"".join(toc)}</div></div></section>')
+    if not toc_on:  # 20/12 (מנויים): בלי תוכן עניינים ובלי עמוד שער - כותרת קטנה בראש העמוד הראשון
+        cover = (f'<div class="minihead">טורי סוף השבוע · {esc(title)} · {esc(hdate)} · {fri:%d.%m.%Y}</div>')
+        css += (".minihead { text-align: center; font-family: 'Yehuda CLM', 'David CLM', sans-serif; font-size: 10pt; color: #555;"
+                " border-bottom: 0.8pt solid #999; padding-bottom: 1.5mm; margin-bottom: 3mm; }"
+                " .minihead + article { break-before: auto; border-top: none; margin-top: 0; }")
     body = []
     for a in ([] if cover_only else arts):
         paras = "".join(f'<h4 class="mid">{esc(p[2:])}</h4>' if p.startswith("§§") else f"<p>{esc(p)}</p>" for p in a["paras"])
@@ -1493,6 +1501,37 @@ def report_html(recs: list) -> str:
             + (f"<ul style='margin:4px 0'>{''.join(rows)}</ul>" if rows else "") + "</div>")
 
 
+def render_pdf(arts: list, fmt: str, title: str, hdate: str, fri: date, toc_on: bool = True):
+    """מחזיר (נתיב PDF, הסבר הדפסה ב-HTML)."""
+    from weasyprint import HTML
+    name = f"טורי סוף השבוע {title} {fmt}".strip().replace("  ", " ")
+    final = f"out/{name}.pdf"
+    lvl = toc_level(arts, fmt, title, hdate, fri) if toc_on else 0
+    if fmt == "A5":
+        doc = HTML(string=build_html(arts, "A5", title, hdate, fri, lvl=lvl, toc_on=toc_on)).render()
+        n = len(doc.pages)
+        pad = (-n) % 4
+        doc = HTML(string=build_html(arts, "A5", title, hdate, fri, pad, lvl=lvl, toc_on=toc_on)).render() if pad else doc
+        doc.write_pdf("out/a5_pages.pdf")
+        sheets = impose_booklet("out/a5_pages.pdf", final)
+        how = (f"<p>📖 <b>חוברת A5</b>: {len(doc.pages)} עמודים על {sheets} דפי A4.</p>"
+               "<p><b>איך מדפיסים:</b> הדפסה <b>דו-צדדית</b>, <b>היפוך בצד הקצר</b> (Flip on short edge), בגודל אמיתי (100%). "
+               "מניחים את כל הדפים יחד, מקפלים באמצע ומהדקים בקיפול.</p>")
+    else:
+        try:
+            doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl, toc_on=toc_on)).render()
+        except Exception as e:  # noqa: BLE001  באג בפריסת טורים - כל כתבה לחוד, ואם עדיין נכשל: טור אחד
+            print(f"::warning title=A4 columns::{type(e).__name__} - retry", flush=True)
+            try:
+                doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl, toc_on=toc_on).replace(".body { column-count: 2;", ".body { column-count: 2; column-fill: auto;")).render()
+            except Exception:  # noqa: BLE001
+                doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl, toc_on=toc_on).replace("column-count: 2", "column-count: 1")).render()
+        doc.write_pdf(final)
+        how = (f"<p>📄 <b>A4 בשני טורים</b>: {len(doc.pages)} עמודים ממוספרים.</p>"
+               "<p><b>איך מדפיסים:</b> הדפסה <b>דו-צדדית</b> (היפוך בצד הארוך), בגודל אמיתי (100%).</p>")
+    return final, how
+
+
 def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bool = False, to_addr: str | None = None):
     """auto = הפעלה אוטומטית מהשרת (בלי חתימה). note = הערה במייל. quiet = בדיקה בלי מייל, עם שמירת מצב.
     מחזיר {"added": [...], "changed": [...]} בבדיקה."""
@@ -1509,6 +1548,7 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     share = "G" in parts[3:]  # כפתור "שלח לכל שאר הנמענים" (רק במייל של אריה)
     check = len(parts) > 3 and parts[3] == "V"  # כפתור "בדוק ותקן": בדיקה מחדש + טורים שעלו מאוחר → מתוקן / "תקין"
     nomail = "N" in parts[3:]  # ידני: בלי מייל (רק לוג)
+    toc_on = "X" not in parts[3:]  # X = בלי תוכן עניינים (מנויים)
     tag = next((x[2:] for x in parts[3:] if x.startswith("T:")), "")
     if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":  # ידני בלבד: הערה בראש המייל
         note = note or next((x[2:] for x in parts[3:] if x.startswith("M:")), "")  # ידני: תוספת לנושא המייל (למשל "מתוקן")
@@ -1628,35 +1668,20 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
         p, hdate = parsha_and_date(fri)
         title = f"פרשת {p}" if p else ""
     os.makedirs("out", exist_ok=True)
-    name = f"טורי סוף השבוע {title} {fmt}".strip().replace("  ", " ")
-    final = f"out/{name}.pdf"
-    lvl = toc_level(arts, fmt, title, hdate, fri)
-    if fmt == "A5":
-        doc = HTML(string=build_html(arts, "A5", title, hdate, fri, lvl=lvl)).render()
-        n = len(doc.pages)
-        pad = (-n) % 4
-        doc = HTML(string=build_html(arts, "A5", title, hdate, fri, pad, lvl=lvl)).render() if pad else doc
-        doc.write_pdf("out/a5_pages.pdf")
-        sheets = impose_booklet("out/a5_pages.pdf", final)
-        how = (f"<p>📖 <b>חוברת A5</b>: {len(doc.pages)} עמודים על {sheets} דפי A4.</p>"
-               "<p><b>איך מדפיסים:</b> הדפסה <b>דו-צדדית</b>, <b>היפוך בצד הקצר</b> (Flip on short edge), בגודל אמיתי (100%). "
-               "מניחים את כל הדפים יחד, מקפלים באמצע ומהדקים בקיפול.</p>")
-    else:
-        try:
-            doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl)).render()
-        except Exception as e:  # noqa: BLE001  באג בפריסת טורים - כל כתבה לחוד, ואם עדיין נכשל: טור אחד
-            print(f"::warning title=A4 columns::{type(e).__name__} - retry", flush=True)
-            try:
-                doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl).replace(".body { column-count: 2;", ".body { column-count: 2; column-fill: auto;")).render()
-            except Exception:  # noqa: BLE001
-                doc = HTML(string=build_html(arts, "A4", title, hdate, fri, lvl=lvl).replace("column-count: 2", "column-count: 1")).render()
-        doc.write_pdf(final)
-        how = (f"<p>📄 <b>A4 בשני טורים</b>: {len(doc.pages)} עמודים ממוספרים.</p>"
-               "<p><b>איך מדפיסים:</b> הדפסה <b>דו-צדדית</b> (היפוך בצד הארוך), בגודל אמיתי (100%).</p>")
+    # 20/12: לאריה (ולקבוצה) תמיד שני הקבצים - A4 וגם חוברת A5 (חלק מהחבר'ה רוצים A4 וחלק A5). איציק ומנויים - הפורמט שלהם
+    fmts = ["A4", "A5"] if (r == 0 and not to_addr and "S" not in parts[3:]) else [fmt]  # S = רק הפורמט שנבחר (ידני)
+    files, hows = [], []
+    for f_ in fmts:
+        fn, hw = render_pdf(arts, f_, title, hdate, fri, toc_on)
+        files.append(fn)
+        hows.append(hw)
+    how = "".join(hows)
+    name = f"טורי סוף השבוע {title} {' + '.join(fmts)}".strip().replace("  ", " ")
+    final = files
     lst = "".join(f"<li><b>{esc(a['writer'])}</b> ({esc(a['paper'])}) – {esc(a['title'])}</li>" for a in arts)
     skip = (f"<p>⚠️ לא נכנסו (לא עלו / בתשלום): {esc(', '.join(skipped))}</p>" if skipped else "")
     if os.environ.get("ARG") == "nomail" or os.environ.get("NOMAIL") or nomail:
-        print("::notice title=BUILD::" + final + f" | changed={changed} added={[it['writer'] for it in added]}", flush=True)
+        print("::notice title=BUILD::" + ", ".join(final) + f" | changed={changed} added={[it['writer'] for it in added]}", flush=True)
         if os.environ.get("STATE_OUT"):  # בדיקה: לא נוגעים במצב האמיתי
             json.dump(state, open(os.environ["STATE_OUT"], "w"), ensure_ascii=False)
         return
@@ -1987,7 +2012,7 @@ def main() -> None:
         have = {"user": GMAIL_USER, "link": SECRET, "click": CLICK_URL, "GMAIL_APP_PASSWORD": GMAIL_PASS,
                 "TS_OAUTH_CLIENT_ID": os.environ.get("TS_ID", ""), "COLUMNS_ALSO": ",".join(RECIPIENTS[1:]),
                 "COLUMNS_GROUP": ",".join(GROUP), "GEMINI_API_KEY": GEMINI_KEY,
-                "COLUMNS_SUBS": ",".join(a for a, _, _ in SUBS)}
+                "COLUMNS_SUBS": ",".join(x[0] for x in SUBS)}
         for n, v in have.items():
             print(f"::notice title=CHECK {n}::{'יש' if v else 'חסר'}", flush=True)
         return
