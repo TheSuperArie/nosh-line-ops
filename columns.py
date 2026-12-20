@@ -32,6 +32,15 @@ RECIPIENTS = [GMAIL_USER] + [a.strip() for a in _ALSO.split(",") if "@" in a and
 # קבוצת "שלח לכל שאר הנמענים" (עותק נסתר). secret COLUMNS_GROUP = כתובות מופרדות בפסיק/שורה (או שורת group= ב-COLUMNS_CFG)
 _GRP = (os.environ.get("COLUMNS_GROUP", "") + "," + _CFG.get("group", "")).replace("\n", ",").replace(";", ",")
 GROUP = list(dict.fromkeys(a.strip() for a in _GRP.split(",") if "@" in a and a.strip().lower() != GMAIL_USER.lower()))
+# מנויים קבועים (20/12): מקבלים כל שישי אוטומטית רק כותבים מסוימים, בלי מייל בחירה.
+# secret COLUMNS_SUBS = שורה לכל מנוי: כתובת=כותב, כותב[|A4]   (ברירת מחדל חוברת A5)
+SUBS = []
+for _l in os.environ.get("COLUMNS_SUBS", "").replace("\r", "").replace(";", "\n").split("\n"):
+    if "=" in _l and "@" in _l.split("=", 1)[0]:
+        _a, _w = _l.split("=", 1)
+        _w, _, _f = _w.partition("|")
+        SUBS.append((_a.strip(), [x.strip() for x in _w.split(",") if x.strip()], "A4" if _f.strip().upper() == "A4" else "A5"))
+SUB_NOTE = "נשלח אליך אוטומטית מאריה כל יום שישי בבוקר. שבת שלום!"
 BCC_CHUNK = 90  # ג'ימייל דרך SMTP: עד 100 נמענים להודעה (ועד ~500 ביום)
 _il_ok = None
 
@@ -1005,6 +1014,50 @@ def do_scan(arg: str) -> None:
         selection_mail(week, wk, only_me=arg.startswith("testme"))  # testme:DATE = מייל בחירה מחודש רק לאריה
     wk["sent"] = bool(wk.get("sent")) or not test
     save_state(state)
+    if not dry and not test:
+        send_subs(week)
+
+
+def send_subs(week: str, late: bool = False) -> None:
+    """מנויים קבועים: לכל מנוי שעוד לא קיבל השבוע - חוברת רק עם הכותבים שלו. late = לחפש שוב כותבים שלא עלו בסריקה."""
+    for addr, writers, fmt in SUBS:
+        state = load_state()
+        wk = state.get("weeks", {}).get(week) or {}
+        if addr in wk.get("subs_sent", []) or not wk.get("items"):
+            continue
+        have = {it["writer"]: it for it in wk["items"] if it.get("status") == 1}
+        if late:
+            fri = date.fromisoformat(week)
+            since = datetime.combine(fri - timedelta(days=1), datetime.min.time(), IL_TZ)
+            until = datetime.combine(fri, datetime.min.time(), IL_TZ).replace(hour=16)
+            nxt = max([int(it["id"][1:]) for it in wk["items"] if it["id"][1:].isdigit()] + [-1]) + 1
+            for name, paper, sources in WRITERS:
+                if name not in writers or name in have:
+                    continue
+                try:
+                    found = [a for a in find_columns(name, sources, since - timedelta(hours=36) if name in EARLY else since, until)
+                             if status_of(a) == 1]
+                except Exception as e:  # noqa: BLE001
+                    print(f"::warning title=SUB LATE {name}::{type(e).__name__}: {e}", flush=True)
+                    continue
+                if found:
+                    a = main_pick(found)
+                    it = {"writer": name, "paper": paper, "url": a["url"], "title": a["title"], "sub": a["sub"][:300], "date": a["date"],
+                          "status": 1, "default": 1, "words": sum(len(p.split()) for p in a["paras"]), "id": f"i{nxt}", "late": 1}
+                    nxt += 1
+                    wk["items"].append(it)
+                    wk["missing"] = [m for m in wk.get("missing", []) if m != name]
+                    have[name] = it
+            save_state(state)
+        ids = [have[n]["id"] for n in writers if n in have]
+        if not ids:
+            print(f"::notice title=SUB::{week} none of {writers} yet - will retry", flush=True)
+            continue
+        print(f"::notice title=SUB::{week} {fmt} {len(ids)} cols -> subscriber", flush=True)
+        try:
+            do_build(f"{week}|{','.join(ids)}|{fmt}", auto=True, note=SUB_NOTE, to_addr=addr)
+        except Exception as e:  # noqa: BLE001  מנוי שנכשל לא עוצר את השאר
+            print(f"::warning title=SUB::{type(e).__name__}: {e}", flush=True)
 
 
 # ---------- בנייה ----------
@@ -1440,7 +1493,7 @@ def report_html(recs: list) -> str:
             + (f"<ul style='margin:4px 0'>{''.join(rows)}</ul>" if rows else "") + "</div>")
 
 
-def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bool = False):
+def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bool = False, to_addr: str | None = None):
     """auto = הפעלה אוטומטית מהשרת (בלי חתימה). note = הערה במייל. quiet = בדיקה בלי מייל, עם שמירת מצב.
     מחזיר {"added": [...], "changed": [...]} בבדיקה."""
     def b64(x: str) -> str:
@@ -1466,7 +1519,7 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     r = int(r) if r.isdigit() else 0
     if r >= len(RECIPIENTS) or (share and r):
         sys.exit(f"no recipient #{r}")
-    to = RECIPIENTS[r]
+    to = to_addr or RECIPIENTS[r]  # to_addr = מנוי קבוע (COLUMNS_SUBS) - בלי כפתורים, לא נרשם כבחירה של אריה
     state = load_state()
     wk = state.get("weeks", {}).get(week)
     if not wk:
@@ -1531,6 +1584,9 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
         a["title"] = a.get("title") or it.get("title", "")
         arts.append(a)
     if not arts:
+        if to_addr:
+            print(f"::warning title=SUB::no articles for subscriber ({', '.join(skipped)})", flush=True)
+            return
         send_mail("📰 טורי סוף השבוע - לא נמצאו טורים", "<p>לא הצלחתי להוריד אף אחד מהטורים שסימנת.</p>", to=to)
         return
     order = {p: i for i, p in enumerate(PAPER_ORDER)}
@@ -1627,7 +1683,7 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
         changes = ("<p>" + (f"🆕 נוספו (עלו מאוחר): <b>{esc(', '.join(it['writer'] for it in added))}</b><br>" if added else "")
                    + (f"🔧 תוקנו: <b>{esc(', '.join(changed))}</b>" if changed else "") + "</p>")
     share_btn = ""
-    if r == 0 and GROUP and CLICK_URL:
+    if r == 0 and GROUP and CLICK_URL and not to_addr:
         sv = f"{w}|{','.join(it['id'] for it in chosen)}|{fmt}|G"
         link = f"{CLICK_URL}?k=cols&id={quote(sv)}&s={sign(w, 'share')}"
         share_btn = (f'<p style="margin:18px 0 4px"><a href="{html.escape(link)}" style="display:inline-block;padding:12px 26px;'
@@ -1637,7 +1693,12 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     if tag:
         head = f"<p style='font-size:17px'><b>🔧 {esc(tag)}</b></p>" + head
     send_mail(f"📰 {name}" + (f" - {tag}" if tag else ""),
-              head + changes + skip + (report_html(recs) if recs else "") + share_btn + check_btn + "<p>שבת שלום!</p>", final, to=to)
+              head + changes + ("" if to_addr else skip) + (report_html(recs) if recs else "") + share_btn + check_btn
+              + ("" if to_addr else "<p>שבת שלום!</p>"), final, to=to)
+    if to_addr:
+        wk.setdefault("subs_sent", []).append(to_addr)
+        save_state(state)
+        return {"added": [], "changed": []}
     wk.setdefault("built", []).append({"at": datetime.now(IL_TZ).isoformat()[:16], "fmt": fmt, "n": len(arts), "r": r,
                                        "ids": [it["id"] for it in chosen]})
     save_state(state)
@@ -1675,6 +1736,9 @@ def auto_run(arg: str) -> None:
         wk = load_state().get("weeks", {}).get(week)
         if not wk or not wk.get("items"):
             return
+    if not t:
+        send_subs(week, late=True)  # מנוי שהכותב שלו לא עלה בזמן הסריקה - מנסים שוב (10:30 / 14:00)
+        wk = load_state().get("weeks", {}).get(week) or wk
     last = _last_build(wk)
     if kind == "autocheck":  # 18/12: בוטל - Claude בודק בעצמו בשישי ב-11:00
         print(f"::notice title=AUTOCHECK::disabled (Claude checks at 11:00)", flush=True)
@@ -1922,7 +1986,8 @@ def main() -> None:
     if step == "check":  # רק בודק אילו ערכים חסרים ב-secrets (בלי להדפיס אותם)
         have = {"user": GMAIL_USER, "link": SECRET, "click": CLICK_URL, "GMAIL_APP_PASSWORD": GMAIL_PASS,
                 "TS_OAUTH_CLIENT_ID": os.environ.get("TS_ID", ""), "COLUMNS_ALSO": ",".join(RECIPIENTS[1:]),
-                "COLUMNS_GROUP": ",".join(GROUP), "GEMINI_API_KEY": GEMINI_KEY}
+                "COLUMNS_GROUP": ",".join(GROUP), "GEMINI_API_KEY": GEMINI_KEY,
+                "COLUMNS_SUBS": ",".join(a for a, _, _ in SUBS)}
         for n, v in have.items():
             print(f"::notice title=CHECK {n}::{'יש' if v else 'חסר'}", flush=True)
         return
@@ -1941,6 +2006,8 @@ def main() -> None:
         r = int(r or 0)
         wk = load_state()["weeks"][wk_date]
         _selection_mail(f"{wk_date}~{r}" if r else wk_date, wk, RECIPIENTS[r])
+    elif step == "subs":  # ידני: שליחה למנויים הקבועים שעוד לא קיבלו. arg = DATE
+        send_subs(arg or week_friday(datetime.now(IL_TZ)).isoformat(), late=True)
     elif step == "verify":
         verify(arg)
     elif step == "build":
