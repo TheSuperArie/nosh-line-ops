@@ -22,8 +22,8 @@ STATE = os.path.join(DIR, "editions_state.json")
 TMP = os.path.join(DIR, "editions_tmp.mp3")
 IL = ZoneInfo("Asia/Jerusalem")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-SELFTEST = "v5"
-SELFTEST_CH = ("13",)  # 12 כבר עבר בבדיקה (19/11) - לא מעמיסים על מאקו  # להעלות כדי להריץ שוב את הבדיקה העצמית
+SELFTEST = "v6"
+SELFTEST_CH = ("12",)  # v6: בדיקת ההורדה העצמית של מאקו (20/12)
 
 # יום: 0=שני ... 4=שישי 5=שבת 6=ראשון. החלון מתחיל בשעה h1 ביום שברשימה ונמשך עד h2 בבוקר שאחריו.
 SUN_THU, SAT = (6, 0, 1, 2, 3), (5,)
@@ -267,12 +267,22 @@ def curl_bytes(url, headers, out=None):
     return r.stdout
 
 
-def hls_local(url, headers, out_ts, secs=None):
+def with_qs(u, qs):
+    """במאקו הכרטיס (akamai token) נמצא ב-query של הרשימה - מעבירים אותו גם לרשימות-משנה ולחלקים."""
+    if qs and "?" not in u:
+        return u + "?" + qs
+    return u
+
+
+def hls_local(url, headers, out_ts, secs=None, carry_qs=False):
     """מוריד HLS לבד (רשימה -> חלקים -> פענוח AES-128 עם openssl) לקובץ TS מקומי.
-    ה-ffmpeg הסטטי בשרת קורס על ה-HLS המוצפן של 13, אבל קובץ מקומי הוא ממיר בלי בעיה."""
+    ה-ffmpeg הסטטי בשרת קורס על ה-HLS המוצפן של 13 (ובמאקו: rc=-11 "mime type is not rfc8216 compliant"),
+    אבל קובץ מקומי הוא ממיר בלי בעיה."""
+    qs = url.split("?", 1)[1] if carry_qs and "?" in url else ""
     text = curl_bytes(url, headers).decode("utf-8", "replace")
     if "#EXT-X-STREAM-INF" in text:  # רשימת איכויות - לוקחים את הנמוכה
-        url = lowest_variant(url, headers) or url
+        low = lowest_variant(url, headers)
+        url = with_qs(low, qs) if low else url
         text = curl_bytes(url, headers).decode("utf-8", "replace")
     seq, key, iv, keys, total, n = 0, None, None, {}, 0.0, 0
     m = re.search(r"#EXT-X-MEDIA-SEQUENCE:(\d+)", text)
@@ -289,7 +299,7 @@ def hls_local(url, headers, out_ts, secs=None):
                     continue
                 if not meth or meth.group(1) != "AES-128":
                     raise RuntimeError("הצפנה לא נתמכת: " + line[:80])
-                ku = urllib.parse.urljoin(url, re.search(r'URI="([^"]+)"', line).group(1))
+                ku = with_qs(urllib.parse.urljoin(url, re.search(r'URI="([^"]+)"', line).group(1)), qs)
                 if ku not in keys:
                     keys[ku] = curl_bytes(ku, headers).hex()
                 key = keys[ku]
@@ -301,7 +311,7 @@ def hls_local(url, headers, out_ts, secs=None):
                 except ValueError:
                     dur = 0.0
             elif line and not line.startswith("#"):
-                curl_bytes(urllib.parse.urljoin(url, line), headers, tmp)
+                curl_bytes(with_qs(urllib.parse.urljoin(url, line), qs), headers, tmp)
                 if key:
                     r = subprocess.run(["openssl", "aes-128-cbc", "-d", "-K", key, "-iv", iv or format(seq + n, "032x"),
                                         "-in", tmp, "-out", tmp + ".dec"], capture_output=True)
@@ -433,7 +443,22 @@ def mako_stream(ep_url):
 
 
 def grab12(ep_url, out, secs=None):
-    to_mp3(mako_stream(ep_url), out, secs, {"Referer": "https://www.mako.co.il/", "Origin": "https://www.mako.co.il"})
+    """קודם הורדה עצמית של ה-HLS לקובץ מקומי (ה-ffmpeg הסטטי קורס על הזרם של מאקו), ואם נכשל - ffmpeg ישירות."""
+    url = mako_stream(ep_url)
+    hd = {"Referer": "https://www.mako.co.il/", "Origin": "https://www.mako.co.il"}
+    ts, err = out + ".ts", ""
+    try:
+        n = hls_local(url, hd, ts, secs, carry_qs=True)
+        to_mp3(ts, out, secs, {})
+        log(f"12: {n} חלקים ירדו")
+        return
+    except Exception as e:  # noqa: BLE001
+        err = "local: " + str(e)[-200:]
+        log("12: הורדה עצמית נכשלה, מנסה ffmpeg ישירות -", err)
+    finally:
+        if os.path.exists(ts):
+            os.remove(ts)
+    to_mp3(url, out, secs, hd)
 
 
 # ---------- הורדה והעלאה ----------
