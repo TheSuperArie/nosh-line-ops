@@ -274,7 +274,7 @@ def with_qs(u, qs):
     return u
 
 
-def hls_local(url, headers, out_ts, secs=None, carry_qs=False):
+def hls_local(url, headers, out_ts, secs=None, carry_qs=False, workers=1):
     """מוריד HLS לבד (רשימה -> חלקים -> פענוח AES-128 עם openssl) לקובץ TS מקומי.
     ה-ffmpeg הסטטי בשרת קורס על ה-HLS המוצפן של 13 (ובמאקו: rc=-11 "mime type is not rfc8216 compliant"),
     אבל קובץ מקומי הוא ממיר בלי בעיה."""
@@ -284,50 +284,69 @@ def hls_local(url, headers, out_ts, secs=None, carry_qs=False):
         low = lowest_variant(url, headers)
         url = with_qs(low, qs) if low else url
         text = curl_bytes(url, headers).decode("utf-8", "replace")
-    seq, key, iv, keys, total, n = 0, None, None, {}, 0.0, 0
+    seq, key, iv, keys, total = 0, None, None, {}, 0.0
     m = re.search(r"#EXT-X-MEDIA-SEQUENCE:(\d+)", text)
     seq = int(m.group(1)) if m else 0
-    tmp = out_ts + ".part"
-    with open(out_ts, "wb") as out:
-        dur = 0.0
-        for line in text.splitlines():
-            line = line.strip()
-            if line.startswith("#EXT-X-KEY"):
-                meth = re.search(r"METHOD=([A-Z0-9-]+)", line)
-                if meth and meth.group(1) == "NONE":
-                    key = None
-                    continue
-                if not meth or meth.group(1) != "AES-128":
-                    raise RuntimeError("הצפנה לא נתמכת: " + line[:80])
-                ku = with_qs(urllib.parse.urljoin(url, re.search(r'URI="([^"]+)"', line).group(1)), qs)
-                if ku not in keys:
-                    keys[ku] = curl_bytes(ku, headers).hex()
-                key = keys[ku]
-                ivm = re.search(r"IV=0x([0-9a-fA-F]+)", line)
-                iv = ivm.group(1).rjust(32, "0") if ivm else None
-            elif line.startswith("#EXTINF:"):
-                try:
-                    dur = float(line[8:].split(",")[0])
-                except ValueError:
-                    dur = 0.0
-            elif line and not line.startswith("#"):
-                curl_bytes(with_qs(urllib.parse.urljoin(url, line), qs), headers, tmp)
-                if key:
-                    r = subprocess.run(["openssl", "aes-128-cbc", "-d", "-K", key, "-iv", iv or format(seq + n, "032x"),
-                                        "-in", tmp, "-out", tmp + ".dec"], capture_output=True)
-                    if r.returncode:
-                        raise RuntimeError("openssl: " + r.stderr.decode("utf-8", "replace")[:150])
-                    os.replace(tmp + ".dec", tmp)
-                out.write(open(tmp, "rb").read())
-                n += 1
-                total += dur
-                if secs and total >= secs:
-                    break
-    if os.path.exists(tmp):
-        os.remove(tmp)
-    if not n:
+    jobs, dur = [], 0.0  # (כתובת חלק, מפתח, IV)
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("#EXT-X-KEY"):
+            meth = re.search(r"METHOD=([A-Z0-9-]+)", line)
+            if meth and meth.group(1) == "NONE":
+                key = None
+                continue
+            if not meth or meth.group(1) != "AES-128":
+                raise RuntimeError("הצפנה לא נתמכת: " + line[:80])
+            ku = with_qs(urllib.parse.urljoin(url, re.search(r'URI="([^"]+)"', line).group(1)), qs)
+            if ku not in keys:
+                keys[ku] = curl_bytes(ku, headers).hex()
+            key = keys[ku]
+            ivm = re.search(r"IV=0x([0-9a-fA-F]+)", line)
+            iv = ivm.group(1).rjust(32, "0") if ivm else None
+        elif line.startswith("#EXTINF:"):
+            try:
+                dur = float(line[8:].split(",")[0])
+            except ValueError:
+                dur = 0.0
+        elif line and not line.startswith("#"):
+            jobs.append((with_qs(urllib.parse.urljoin(url, line), qs), key, iv or format(seq + len(jobs), "032x") if key else None))
+            total += dur
+            if secs and total >= secs:
+                break
+    if not jobs:
         raise RuntimeError("אין חלקים ברשימה")
-    return n
+
+    def get(i):  # חלק אחד -> קובץ זמני מפוענח
+        u, k, v = jobs[i]
+        part = f"{out_ts}.{i:05d}"
+        curl_bytes(u, headers, part)
+        if k:
+            r = subprocess.run(["openssl", "aes-128-cbc", "-d", "-K", k, "-iv", v, "-in", part, "-out", part + ".dec"],
+                               capture_output=True)
+            if r.returncode:
+                raise RuntimeError("openssl: " + r.stderr.decode("utf-8", "replace")[:150])
+            os.replace(part + ".dec", part)
+        return part
+
+    parts = [f"{out_ts}.{i:05d}" for i in range(len(jobs))]
+    try:
+        if workers > 1:  # הורדה במקביל (מהשרת כל חלק של מאקו לוקח עשרות שניות)
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(workers) as ex:
+                list(ex.map(get, range(len(jobs))))
+        else:
+            for i in range(len(jobs)):
+                get(i)
+        with open(out_ts, "wb") as out:
+            for pth in parts:
+                with open(pth, "rb") as f:
+                    out.write(f.read())
+    finally:
+        for pth in parts:
+            for x in (pth, pth + ".dec"):
+                if os.path.exists(x):
+                    os.remove(x)
+    return len(jobs)
 
 
 def lowest_variant(master, headers):
@@ -448,7 +467,7 @@ def grab12(ep_url, out, secs=None):
     hd = {"Referer": "https://www.mako.co.il/", "Origin": "https://www.mako.co.il"}
     ts, err = out + ".ts", ""
     try:
-        n = hls_local(url, hd, ts, secs, carry_qs=True)
+        n = hls_local(url, hd, ts, secs, carry_qs=True, workers=12)
         to_mp3(ts, out, secs, {})
         log(f"12: {n} חלקים ירדו")
         return
