@@ -1568,6 +1568,10 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
         if not GROUP:
             send_mail("📰 טורי סוף השבוע - אין קבוצה", "<p>לא הוגדרו נמענים לקבוצה (secret בשם COLUMNS_GROUP ב-nosh-line-ops).</p>")
             return
+        if len(ids) < 3:  # 20/12: קובץ קטן (טור אחד-שניים, למשל מה שהועבר לקציר) לא נשלח לקבוצה גם אם לחצו על הכפתור
+            send_mail("📰 טורי סוף השבוע - לא נשלח לקבוצה",
+                      "<p>הכפתור הזה היה בקובץ עם פחות מ-3 טורים, אז לא שלחתי אותו לכל הקבוצה.</p>")
+            return
         key = f"{','.join(sorted(ids))}|{fmt}|{wk.get('rev', 0)}"  # rev עולה אחרי כל "מתוקן" - אפשר לשלוח לקבוצה שוב
         if key in wk.get("shared", []) and not os.environ.get("FORCE"):
             send_mail("📰 טורי סוף השבוע - כבר נשלח לקבוצה",
@@ -1708,7 +1712,7 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
         changes = ("<p>" + (f"🆕 נוספו (עלו מאוחר): <b>{esc(', '.join(it['writer'] for it in added))}</b><br>" if added else "")
                    + (f"🔧 תוקנו: <b>{esc(', '.join(changed))}</b>" if changed else "") + "</p>")
     share_btn = ""
-    if r == 0 and GROUP and CLICK_URL and not to_addr:
+    if r == 0 and GROUP and CLICK_URL and not to_addr and "S" not in parts[3:] and len(chosen) >= 3:
         sv = f"{w}|{','.join(it['id'] for it in chosen)}|{fmt}|G"
         link = f"{CLICK_URL}?k=cols&id={quote(sv)}&s={sign(w, 'share')}"
         share_btn = (f'<p style="margin:18px 0 4px"><a href="{html.escape(link)}" style="display:inline-block;padding:12px 26px;'
