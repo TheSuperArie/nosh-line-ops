@@ -178,6 +178,20 @@ for c in os.environ.get("INSPECT", "").split(";"):
             near = [mask(repr(x)) for x in lines if num[-7:] in re.sub(r"\D", "", x)]
             print("CAT numcheck", path, "lines", len([x for x in lines if x.strip()]), "CR" if "\r" in raw else "noCR",
                   "exact", exact, "near", near[:5])
+    elif c.startswith("hcheck "):  # hcheck path|sha256 - האם מספר ברשימה לפי גיבוב (בלי מספר בלוג הציבורי)
+        import hashlib
+        path, _, h = c[7:].partition("|")
+        raw = call("GetTextFile", what=path).get("contents") or ""
+        hs = [hashlib.sha256(x.strip().encode()).hexdigest() for x in raw.split("\n")]
+        print("CAT hcheck", path, "lines", len([x for x in raw.split("\n") if x.strip()]), "match_lines", [i for i, x in enumerate(hs) if x == h.strip()],
+              "raw_reprs_of_match", [repr(re.sub(r"\d", "X", x)) for x, y in zip(raw.split("\n"), hs) if y == h.strip()])
+    elif c.startswith("hlog "):  # hlog logpath|sha256 - שורות לוג של מספר לפי גיבוב: תיקייה/תאריך/שעה
+        import hashlib
+        path, _, h = c[5:].partition("|")
+        t = call("GetTextFile", what=path).get("contents") or ""
+        rows = [dict(x.split("#", 1) for x in ln.split("%") if "#" in x) for ln in t.splitlines() if "#" in ln]
+        rows = [r for r in rows if hashlib.sha256((r.get("Phone") or "").strip().encode()).hexdigest() == h.strip()]
+        print("CAT hlog", path, "rows", len(rows), [{k: r.get(k) for k in ("Folder", "EnterDate", "EnterTime", "TimeTotal")} for r in rows[-8:]])
     elif c.startswith("numlog "):  # numlog logpath|0500000000 - שורות לוג של מספר (בלי המספר): תיקייה/תאריך/שעה
         path, _, num = c[7:].partition("|")
         num = re.sub(r"\D", "", num)
