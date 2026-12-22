@@ -197,6 +197,13 @@ for c in os.environ.get("INSPECT", "").split(";"):
         hs = [hashlib.sha256(x.strip().encode()).hexdigest() for x in raw.split("\n")]
         print("CAT hcheck", path, "lines", len([x for x in raw.split("\n") if x.strip()]), "match_lines", [i for i, x in enumerate(hs) if x == h.strip()],
               "raw_reprs_of_match", [repr(re.sub(r"\d", "X", x)) for x, y in zip(raw.split("\n"), hs) if y == h.strip()])
+    elif c.startswith("hrm "):  # hrm path|sha256 - מוחק מהרשימה שורה לפי גיבוב (בלי מספר בלוג)
+        import hashlib
+        path, _, h = c[4:].partition("|")
+        lines = [x.strip() for x in (call("GetTextFile", what=path).get("contents") or "").split("\n") if x.strip()]
+        keep = [x for x in lines if hashlib.sha256(x.encode()).hexdigest() != h.strip()]
+        r = urllib.request.urlopen(urllib.request.Request(API + "UploadTextFile", data=urllib.parse.urlencode({"token": KEY, "what": path, "contents": "\n".join(keep)}).encode()), timeout=60)
+        print("CAT hrm", path, "removed", len(lines) - len(keep), "total", len(keep), json.loads(r.read().decode()).get("responseStatus"))
     elif c.startswith("hlog "):  # hlog logpath|sha256 - שורות לוג של מספר לפי גיבוב: תיקייה/תאריך/שעה
         import hashlib
         path, _, h = c[5:].partition("|")
