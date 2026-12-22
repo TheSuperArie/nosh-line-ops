@@ -1,13 +1,22 @@
 name: shorts
-# שורטים חדשים מערוץ יוטיוב -> artifact ליום אחד. המשימה הקבועה של Claude (כל לילה בחצות) מעלה אותם לדרייב.
+# שורטים חדשים מערוץ יוטיוב -> ענף זמני shortsout-<run>. המשימה הקבועה של Claude (כל לילה בחצות) מעלה אותם לדרייב
+# ואז שולחת אירוע shortsclean שמוחק את הענפים הזמניים.
 on:
   repository_dispatch:
-    types: [shorts]
+    types: [shorts, shortsclean]
 permissions:
-  contents: read
+  contents: write
 concurrency: shorts
 jobs:
+  clean:
+    if: github.event.action == 'shortsclean'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for b in $(git ls-remote --heads origin 'shortsout-*' | sed 's#.*refs/heads/##'); do git push -q origin --delete "$b" && echo "deleted $b"; done
   s:
+    if: github.event.action == 'shorts'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -31,11 +40,13 @@ jobs:
           CHANNEL: ${{ github.event.client_payload.channel }}
           N: ${{ github.event.client_payload.n }}
           HAVE: ${{ github.event.client_payload.have }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shorts
-          path: out/
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: ignore
+      - name: push results to a temporary branch
+        run: |
+          B=shortsout-${{ github.run_id }}
+          git config user.name shorts; git config user.email shorts@users.noreply.github.com
+          git checkout -q --orphan "$B"
+          git rm -rq --cached .
+          git add -f out/
+          git commit -qm "shorts output"
+          git push -q origin "$B"
+          echo "BRANCH=$B"
