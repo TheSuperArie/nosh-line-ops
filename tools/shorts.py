@@ -1,5 +1,5 @@
 """מוריד שורטים חדשים מערוץ יוטיוב לתיקייה out/ (קובץ לכל שורט), ומשם הם יוצאים כ-artifact ליום אחד.
-קלט (env): CHANNEL = כתובת דף השורטים, N = כמה אחרונים לבדוק, HAVE = מזהים שכבר יש בדרייב (מופרדים בפסיק).
+קלט (env): CHANNEL = כתובת דף השורטים, N = כמה אחרונים לבדוק (רק כאלה שהכותרת שלהם בעברית - הערוץ מעלה גם באנגלית), HAVE = מזהים שכבר יש בדרייב (מופרדים בפסיק).
 שם קובץ: YYYY-MM-DD - כותרת [videoid].mp4. המזהה בסוגריים הוא מה שמונע הורדה כפולה."""
 import json, os, re, subprocess, sys
 
@@ -23,9 +23,11 @@ def yt(args, timeout):
 
 ids = []
 for extra in ([], COOKIES):
-    rc, out, err = yt(["--flat-playlist", "--playlist-end", str(N), "--print", "%(id)s", *extra, CH], 180)
-    ids = [x for x in out.split() if re.fullmatch(r"[\w\-]{11}", x)]
-    if ids:
+    rc, out, err = yt(["--flat-playlist", "--playlist-end", str(N * 5), "--print", "%(id)s\t%(title)s", *extra, CH], 180)
+    rows = [x.split("\t", 1) for x in out.splitlines() if re.match(r"[\w\-]{11}\t", x)]
+    ids = [v for v, t in rows if re.search("[א-ת]", t)][:N]
+    if rows:
+        print(f"::notice title=SHORTS scan::{len(rows)} שורטים נסרקו, מתוכם {len(ids)} אחרונים בעברית")
         break
 if not ids:
     sys.exit(f"::error title=SHORTS list::{err[-300:]}")
