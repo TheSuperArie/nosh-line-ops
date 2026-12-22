@@ -134,6 +134,18 @@ for c in os.environ.get("INSPECT", "").split(";"):
             r = urllib.request.urlopen(urllib.request.Request(API + "UploadFile", data=body,
                                        headers={"Content-Type": f"multipart/form-data; boundary={bnd}"}), timeout=60)
             print("CAT sil", pth, r.read().decode("utf-8", "replace")[:300])
+    elif c.startswith("upurl "):  # upurl /path/000.wav|https://... - מוריד קובץ שמע מכתובת ומעלה לימות (המרה ל-wav)
+        import uuid
+        pth, _, url = c[6:].partition("|")
+        audio = urllib.request.urlopen(url.strip(), timeout=120).read()
+        bnd = "----nosh" + uuid.uuid4().hex
+        body = b"".join([f'--{bnd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                         for k, v in (("token", KEY), ("path", "ivr2:" + pth.strip()), ("convertAudio", "1"))]
+                        + [f'--{bnd}\r\nContent-Disposition: form-data; name="file"; filename="a.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n'.encode()
+                           + audio + b"\r\n", f"--{bnd}--\r\n".encode()])
+        r = urllib.request.urlopen(urllib.request.Request(API + "UploadFile", data=body,
+                                   headers={"Content-Type": f"multipart/form-data; boundary={bnd}"}), timeout=180)
+        print("CAT upurl", pth, len(audio), r.read().decode("utf-8", "replace")[:300])
     elif c.startswith("b64grep "):  # b64grep path|needle - קובץ קוד בבסיס 64 (AgentCode): כמה פעמים מופיע הטקסט + גודל
         import base64 as _b
         a, ndl = c[8:].split("|", 1)
