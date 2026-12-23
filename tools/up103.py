@@ -8,7 +8,8 @@ import radio_agent as R  # noqa: E402
 page = os.environ.get("PAGE") or R.EFR_PAGE
 folder = os.environ.get("FOLDER") or "/2/1/4"
 want = dict(x.split("=") for x in (os.environ.get("ITEMS") or "").split(",") if "=" in x)
-items = R.site103(page)
+items = R.site103(page, r"התוכנית המלאה|\d{1,2} ב[א-ת]+ 20\d\d")
+print("AGENT", [i[:2] for i in R.efr()][:3])
 print("FOUND", len(items))
 for iid, title, url in items[:int(os.environ.get("LISTN") or 12)]:
     try:

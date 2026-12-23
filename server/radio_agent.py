@@ -31,7 +31,7 @@ SHOWS = [  # (שם, ימים, שעות, תיקייה, כמה לשמור)
     ("103b", (6, 0, 1, 2, 3), (16, 23), "/2/2", 20),  # שניים עד ארבע - רק מ-16:00 (הפריט מופיע בפיד לפני שהקובץ מוכן)
     ("seg", (6, 0, 1, 2, 3), (7, 23), "/2/2", 20),  # אראל סג"ל (ביקש 25/11)
     ("kan", (6, 0, 1, 2, 3), (10, 20), "/2/2", 20),
-    ("efr", (5, 6, 0, 1, 2, 3), (0, 24), "/2/1/4", 2),  # הרב אפרים בן צבי (103, מוצ"ש 21-23) - ביקש ישראל מנדלסון 10/12
+    ("efr", (5, 6, 0, 1, 2, 3), (0, 24), "/2/1/4", 7),  # הרב אפרים בן צבי (103, מוצ"ש 21-23) - ביקש ישראל מנדלסון 10/12; 23/12: שבע אחרונות
     ("babli", (6, 0, 1, 2, 3, 5), (12, 24), "/2/2", 20),  # מעייריב עם איצלה כץ (בבלי) - ביקש 01/12; עולה בערב ~20:00-22:30  # קלמן ליברמן א'-ד' (ביקש 26/11); ה' רק בשביל ההעלאה הראשונה
 ]
 
@@ -89,11 +89,11 @@ SEG_PAGE = "https://103fm.maariv.co.il/program/%D7%90%D7%A8%D7%90%D7%9C-%D7%A1%D
 EFR_PAGE = "https://103fm.maariv.co.il/program/%D7%94%D7%A8%D7%91-%D7%90%D7%A4%D7%A8%D7%99%D7%9D-%D7%91%D7%9F-%D7%A6%D7%91%D7%99.aspx"
 
 
-def site103(page):
+def site103(page, pat="התוכנית המלאה"):
     """פרקי 'התוכנית המלאה' מדף התוכנית באתר 103 (מהחדש לישן): (מזהה, כותרת, 'p103:'+מזהה+'|'+קוד תוכנית)."""
     pg = get(page)
     out, ids = [], set()
-    for m in re.finditer(r">([^<>]*התוכנית המלאה[^<>]*)<", pg):
+    for m in re.finditer(r">([^<>]*(?:" + pat + r")[^<>]*)<", pg):
         lk = re.findall(r"ZrqvnVq=([A-Z]+)&(?:amp;)?c41t4nzV[qQ]=([A-Z]+)", pg[max(0, m.start() - 4000):m.start()])
         if lk and lk[-1][0] not in ids:
             ids.add(lk[-1][0])
@@ -109,6 +109,26 @@ def p103_mp3(code):
     if not f:
         raise RuntimeError("no data-file in 103 embed page")
     return "https://103files.streamgates.net/103files/" + f.group(1) + ".mp3"
+
+
+FULL_MIN = 80 * 1048576  # תוכנית של שעתיים ב-128k היא כ-110MB
+
+
+def efr():
+    """הרב אפרים בן צבי. (23/12) ב-19/12 האתר פרסם את התוכנית בלי המילים 'התוכנית המלאה' והסוכן דילג עליה -
+    לכן מקבלים גם כותרת עם תאריך בלבד, בתנאי שהקובץ בגודל של תוכנית שלמה."""
+    out = []
+    for it in site103(EFR_PAGE, r"התוכנית המלאה|\d{1,2} ב[א-ת]+ 20\d\d"):
+        if "המלאה" not in it[1]:
+            try:
+                h = subprocess.run(["curl", "-sSIL", "-m", "60", "-A", UA, p103_mp3(it[2][5:])],
+                                   capture_output=True, text=True).stdout
+                if int((re.findall(r"(?i)content-length: (\d+)", h) or ["0"])[-1]) < FULL_MIN:
+                    continue
+            except Exception:  # noqa: BLE001
+                continue  # נבדוק שוב בסבב הבא
+        out.append(it)
+    return out
 
 
 def gly():
@@ -157,7 +177,7 @@ SRC = {
     "glz": lambda: rss(GLZ, False),
     "103b": lambda: rss("https://103fm.maariv.co.il/rss/mediarss.aspx?programId=627", True),
     "seg": lambda: site103(SEG_PAGE),
-    "efr": lambda: site103(EFR_PAGE),  # עד 07/12 מפיד Omny (SEG) - דילג על ימים, למשל 6/12
+    "efr": efr,  # עד 07/12 מפיד Omny (SEG) - דילג על ימים, למשל 6/12
     "kan": lambda: rss(KAN_KL, False),
 }
 FIRST_UPLOAD = {"seg", "kan", "babli", "efr"}  # בהפעלה הראשונה מעלים מיד את החדשה ביותר (ולא רק מהבאה)
