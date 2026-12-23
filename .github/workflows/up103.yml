@@ -9,7 +9,10 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-      - run: python3 tools/up103.py
+      - run: |
+          sudo apt-get -qq update > /dev/null || true
+          sudo apt-get -qq install -y ffmpeg > /dev/null
+          python3 -u tools/up103.py
         env:
           YM_TOKEN: ${{ secrets.YM_TOKEN }}
           PAGE: ${{ github.event.client_payload.page }}

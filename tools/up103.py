@@ -5,6 +5,7 @@ import os, re, subprocess, sys
 sys.path.insert(0, "server")
 import radio_agent as R  # noqa: E402
 
+R.ffmpeg = lambda: "ffmpeg"  # בגיטהאב: מ-apt
 page = os.environ.get("PAGE") or R.EFR_PAGE
 folder = os.environ.get("FOLDER") or "/2/1/4"
 want = dict(x.split("=") for x in (os.environ.get("ITEMS") or "").split(",") if "=" in x)
