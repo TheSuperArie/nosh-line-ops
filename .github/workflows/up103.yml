@@ -1,0 +1,18 @@
+name: up103
+on:
+  repository_dispatch:
+    types: [up103]
+concurrency: up103
+jobs:
+  u:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/up103.py
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          PAGE: ${{ github.event.client_payload.page }}
+          LISTN: ${{ github.event.client_payload.listn }}
+          ITEMS: ${{ github.event.client_payload.items }}
+          FOLDER: ${{ github.event.client_payload.folder }}
