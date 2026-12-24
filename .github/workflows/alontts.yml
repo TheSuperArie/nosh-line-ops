@@ -32,7 +32,7 @@ jobs:
           git config user.name alontts; git config user.email alontts@users.noreply.github.com
           for i in 1 2 3 4 5 6; do
             git checkout -q --detach; git clean -fdq
-            if git fetch -q origin "$B"; then git checkout -q -B w FETCH_HEAD; else git branch -D w 2>/dev/null; git checkout -q --orphan w; git rm -rfq .; fi
+            if git fetch -q origin "$B"; then git checkout -q -B w FETCH_HEAD; else git branch -D w 2>/dev/null || true; git checkout -q --orphan w; git rm -rfq .; fi
             mkdir -p out; cp /tmp/r.mp3 "out/$EXT.mp3"; git add -f out; git commit -qm "alon tts $EXT"
             git push -q origin "w:refs/heads/$B" && echo "BRANCH=$B $EXT" && exit 0
             sleep $((RANDOM % 10 + 3))
