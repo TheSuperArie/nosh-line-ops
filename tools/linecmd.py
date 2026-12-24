@@ -254,6 +254,22 @@ for c in os.environ.get("INSPECT", "").split(";"):
         path, _, n = c[5:].partition("|")
         t = call("GetTextFile", what=path).get("contents") or ""
         print("CAT mask", path, repr("\n".join(re.sub(r"\d{6,}", lambda m: "X" * (len(m.group()) - 3) + m.group()[-3:], ln) for ln in t.splitlines()[:int(n or 15)])))
+    elif c.startswith("callgaps "):  # callgaps YYYY-MM - שיחות היום לפי שעה, השיחה האחרונה, והפסקות דומות בימים קודמים (ספירות בלבד, בלי מספרים)
+        from collections import Counter, defaultdict
+        t = call("GetTextFile", what=f"ivr2:/Log/LogFolderEnterExit-{c[9:].strip()}.ymgr").get("contents") or ""
+        rs = [dict(x.split("#", 1) for x in ln.split("%") if "#" in x) for ln in t.splitlines() if "#" in ln]
+        days, dids = defaultdict(set), Counter()
+        for r in rs:
+            days[r.get("EnterDate", "?")].add(r.get("EnterTime", "?")); dids["…" + (r.get("IncomingDID") or "?")[-4:]] += 1
+        for d in sorted(days, key=lambda x: (x[6:], x[3:5], x[:2]))[-9:]:
+            ts = sorted(days[d]); mm = [int(x[:2]) * 60 + int(x[3:5]) for x in ts if re.match(r"\d\d:\d\d", x)]
+            g = max([(b - a, a) for a, b in zip(mm, mm[1:]) if a >= 480 and b <= 1320] or [(0, 0)])
+            print("CAT callgaps", d, "entries", len(ts), "last", ts[-1], "max gap 08-22:", g[0], "min from", f"{g[1]//60:02d}:{g[1]%60:02d}")
+        print("CAT dids", dict(dids))
+    elif c == "custinfo":  # custinfo - מצב החשבון בימות: שמות שדות + ערכים לא אישיים בלבד
+        d = call("GetSession"); e = call("GetCustomerData")
+        for nm, o in (("session", d), ("customer", e)):
+            print("CAT custinfo", nm, "keys", sorted(o), {k: (re.sub(r"\d{6,}", lambda m: "…" + m[0][-4:], str(v))[:200]) for k, v in o.items() if re.search(r"did|status|expire|block|active|message$", k, re.I)})
     elif c.startswith("cat "):
         t = call("GetTextFile", what=c[4:])
         print("CAT", c[4:], t.get("responseStatus"), repr((t.get("contents") or t.get("message") or ""))[:400])
