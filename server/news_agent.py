@@ -437,6 +437,8 @@ def sync(reason=""):
         save(st)
         log(f"{len(new)} new flash(es) {'uploaded' if ok else 'FAILED'} ({reason}); skipped {len(dup)} duplicate(s); files {len(st.get('files') or [])}, next {st.get('next')}")
 
+_revoice_fail = {}
+
 def repair():
     """מבזקים שעלו כטקסט (קול של ימות) בזמן תקלה בהקראה - מקליטים מחדש בקול הרגיל, עד 3 בכל דקה."""
     if not shabbat_ok():
@@ -444,10 +446,12 @@ def repair():
     with lock:
         st = load()
         by_id = {it["id"]: it for it in st.get("items") or []}
-        fixed = 0
+        fixed = failed = 0
         for f in reversed(st.get("files") or []):  # מהחדש לישן - את החדשים שומעים ראשונים
-            if fixed >= 3:
+            if fixed >= 3 or failed >= 2:
                 break
+            if time.time() - _revoice_fail.get(f.get("id"), 0) < 900:  # (24/12) נכשל לאחרונה - לא חוסם את האחרים
+                continue
             if f.get("k") != "tts" and f.get("v") == VOICE:
                 continue
             it = by_id.get(f.get("id"))
@@ -458,7 +462,9 @@ def repair():
             if k != "wav":
                 if k:
                     f["k"] = k
-                break  # ההקראה עדיין לא עובדת - ננסה בדקה הבאה
+                _revoice_fail[f.get("id")] = time.time()  # ממשיכים למבזק הבא; לזה חוזרים בעוד רבע שעה
+                failed += 1
+                continue
             f["k"], f["v"] = "wav", VOICE
             fixed += 1
         if fixed:

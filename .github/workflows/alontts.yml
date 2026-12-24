@@ -1,0 +1,27 @@
+name: alontts
+# (24/12) הקראת מדורי העלון ב-GitHub כשההקראה בשרת נחסמת. payload: iid, exts
+on:
+  repository_dispatch:
+    types: [alontts]
+permissions:
+  contents: write
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q edge-tts pypdf && python3 tools/alon_tts.py
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          IID: ${{ github.event.client_payload.iid }}
+          EXTS: ${{ github.event.client_payload.exts }}
+      - env:
+          IID: ${{ github.event.client_payload.iid }}
+        run: |
+          B="alontts-$IID"
+          git config user.name alontts; git config user.email alontts@users.noreply.github.com
+          git checkout -q --orphan "$B"; git rm -rq --cached .
+          git add -f out/; git commit -qm "alon tts"; git push -qf origin "$B"; echo "BRANCH=$B"

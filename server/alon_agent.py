@@ -422,6 +422,20 @@ def list_nums(folder, tries=20):
     raise RuntimeError(f"ימות לא החזירה את רשימת הקבצים של {folder}: {err}")
 
 
+PRE = "https://raw.githubusercontent.com/TheSuperArie/nosh-line-ops/alontts-%s/out/%s.mp3"
+
+
+def prerendered(iid, ext):
+    """(24/12) מדור שכבר הוקרא ב-GitHub (workflow alontts) - כשההקראה בשרת נחסמת. מחזיר נתיב mp3 או None."""
+    p = os.path.join(tempfile.gettempdir(), f"alon_pre_{uuid.uuid4().hex}.mp3")
+    r = subprocess.run(["curl", "-sS", "-f", "-L", "-m", "300", "-o", p, PRE % (iid, ext)], capture_output=True)
+    if r.returncode == 0 and os.path.exists(p) and os.path.getsize(p) > 20000:
+        return p
+    if os.path.exists(p):
+        os.remove(p)
+    return None
+
+
 def next_slot(folder):
     nums = list_nums(folder)
     return f"{(nums[-1] + 1) if nums else 100:03d}"
@@ -488,7 +502,8 @@ def process(iid, e, st):
                 txt = speakable(it)
                 if ext in NIKUD:
                     txt = nikud(txt)
-                slots.append(upload(render(head + txt, JOKE_RATE if ext == JOKES else RATE), f"/8/3/{ext}"))
+                pre = prerendered(iid, ext) if len(items) == 1 else None
+                slots.append(upload(pre or render(head + txt, JOKE_RATE if ext == JOKES else RATE), f"/8/3/{ext}"))
                 save(st)
                 time.sleep(2)
             st["partial"].pop(key, None)
