@@ -2,7 +2,7 @@
 סקריפט של גוגל בחשבון של אריה מעלה את ה-PDF של העלון לתיקייה AgentCode בימות (בחלקים base64:
 alon_<תאריך>_<i>of<n>.txt). הסוכן מחבר, מוציא טקסט (pypdf), מחלק למדורים לפי הכותרות הקבועות,
 מקריא כל מדור (edge-tts, אותו קול כמו בקו) ומעלה לשלוחה 8/3/<מספר>. בכל שלוחה נשמרים 2 עלונים אחרונים.
-בודק רק משני 17:00 עד רביעי 14:00 (העלון יוצא בשני-שלישי) + פעם אחת בהפעלה. בשבת הכל עוצר (bootstrap)."""
+בודק משני 12:00 עד שישי 12:00 (העלון יוצא בשני-שלישי) + פעם אחת בהפעלה. בשבת הכל עוצר (bootstrap)."""
 import asyncio, base64, io, json, os, platform, re, stat, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request, uuid
 from datetime import datetime
 try:
@@ -405,9 +405,25 @@ def render(text, rate=None):
     return small
 
 
+def list_nums(folder, tries=20):
+    """המספרים של קבצי ההודעות בשלוחה. (24/12) כשימות מחזירה שגיאה במקום רשימה - מנסים שוב, ולא מתייחסים לזה כשלוחה ריקה
+    (באג: קבצים חדשים קיבלו 100 במקום המספר הבא, ונשמעו אחרונים)."""
+    err = ""
+    for i in range(tries):
+        try:
+            d = ym("GetIVR2Dir", path="ivr2:" + folder)
+            if d.get("responseStatus") == "OK" and "files" in d:
+                return sorted(int(m.group(1)) for f in d.get("files") or [] for m in [re.match(r"^(\d{3})\.wav$", f.get("name", ""))] if m)
+            err = str(d.get("message") or d)[:120]
+        except Exception as e:  # noqa: BLE001
+            err = str(e)[:120]
+        if i < tries - 1:
+            time.sleep(30)
+    raise RuntimeError(f"ימות לא החזירה את רשימת הקבצים של {folder}: {err}")
+
+
 def next_slot(folder):
-    d = ym("GetIVR2Dir", path="ivr2:" + folder)
-    nums = sorted(int(m.group(1)) for f in d.get("files") or [] if (m := re.match(r"^(\d{3})\.wav$", f.get("name", ""))))
+    nums = list_nums(folder)
     return f"{(nums[-1] + 1) if nums else 100:03d}"
 
 
@@ -539,7 +555,7 @@ def add_intros(st):
 
 def in_window(now):
     wd, h = now.weekday(), now.hour  # 0=שני
-    return (wd == 0 and h >= 17) or wd == 1 or (wd == 2 and h < 14)
+    return (wd == 0 and h >= 12) or wd in (1, 2, 3) or (wd == 4 and h < 12)  # (24/12) עד שישי בצהריים - גם עלון שהועלה באיחור
 
 
 def cycle(st):

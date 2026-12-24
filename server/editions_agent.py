@@ -494,9 +494,25 @@ def to_mp3(url, out, secs, headers):
         raise RuntimeError(f"ffmpeg rc={r.returncode}: " + (r.stderr or "")[-300:])
 
 
+def list_nums(folder, tries=20):
+    """המספרים של קבצי ההודעות בשלוחה. (24/12) כשימות מחזירה שגיאה במקום רשימה - מנסים שוב, ולא מתייחסים לזה כשלוחה ריקה
+    (באג: קבצים חדשים קיבלו 100 במקום המספר הבא, ונשמעו אחרונים)."""
+    err = ""
+    for i in range(tries):
+        try:
+            d = ym("GetIVR2Dir", path="ivr2:" + folder)
+            if d.get("responseStatus") == "OK" and "files" in d:
+                return sorted(int(m.group(1)) for f in d.get("files") or [] for m in [re.match(r"^(\d{3})\.wav$", f.get("name", ""))] if m)
+            err = str(d.get("message") or d)[:120]
+        except Exception as e:  # noqa: BLE001
+            err = str(e)[:120]
+        if i < tries - 1:
+            time.sleep(30)
+    raise RuntimeError(f"ימות לא החזירה את רשימת הקבצים של {folder}: {err}")
+
+
 def next_slot(folder, keep):
-    d = ym("GetIVR2Dir", path="ivr2:" + folder)
-    nums = sorted(int(m.group(1)) for f in d.get("files") or [] if (m := re.match(r"^(\d{3})\.wav$", f.get("name", ""))))
+    nums = list_nums(folder)
     for n in nums[:max(0, len(nums) - (keep - 1))]:
         ym("FileAction", action="delete", what=f"ivr2:{folder}/{n:03d}.wav")
     return f"{(nums[-1] + 1) if nums else 100:03d}"

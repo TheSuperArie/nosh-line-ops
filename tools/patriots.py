@@ -21,6 +21,23 @@ def ym(name, **p):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
+def list_nums(folder, tries=20):
+    """המספרים של קבצי ההודעות בשלוחה. (24/12) כשימות מחזירה שגיאה במקום רשימה - מנסים שוב, ולא מתייחסים לזה כשלוחה ריקה
+    (באג: קבצים חדשים קיבלו 100 במקום המספר הבא, ונשמעו אחרונים)."""
+    err = ""
+    for i in range(tries):
+        try:
+            d = ym("GetIVR2Dir", path="ivr2:" + folder)
+            if d.get("responseStatus") == "OK" and "files" in d:
+                return sorted(int(m.group(1)) for f in d.get("files") or [] for m in [re.match(r"^(\d{3})\.wav$", f.get("name", ""))] if m)
+            err = str(d.get("message") or d)[:120]
+        except Exception as e:  # noqa: BLE001
+            err = str(e)[:120]
+        if i < tries - 1:
+            time.sleep(30)
+    raise RuntimeError(f"ימות לא החזירה את רשימת הקבצים של {folder}: {err}")
+
+
 CLAIM = DONE.replace("_done.json", "_claim.json") if DONE.endswith("_done.json") else ""
 
 
@@ -266,8 +283,7 @@ else:
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "/tmp/raw", "-vn", "-ac", "1", "-ar", "16000", "-b:a", BR, "/tmp/p.mp3"], check=True)
 if TEST:
     FOLDER = "/AgentCode"
-d = ym("GetIVR2Dir", path="ivr2:" + FOLDER)
-nums = sorted(int(m.group(1)) for f in d.get("files") or [] if (m := re.match(r"^(\d{3})\.wav$", f.get("name", ""))))
+nums = list_nums(FOLDER)
 for n in ([] if TEST else nums[:max(0, len(nums) - (KEEP - 1))]):
     ym("FileAction", action="delete", what=f"ivr2:{FOLDER}/{n:03d}.wav")
 if nums and nums[-1] >= 990 and not TEST:  # (03/12) לפני שנגמרים המספרים: ממספרים מחדש מ-100 (הסדר נשמר)

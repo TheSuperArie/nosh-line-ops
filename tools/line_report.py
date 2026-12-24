@@ -110,6 +110,15 @@ def main():
     play_rows = []
     for nm in play_files:
         play_rows += rows(text("ivr2:/Log/" + nm))
+    if not play_rows:  # (24/12) הקובץ החודשי גדל מדי וחוזר ריק מ-20/12 - קוראים את הקבצים היומיים של הימים שבדוח
+        for d in days:
+            path = f"ivr2:/Log/LogPlaybackPlayStop/LogPlaybackPlayStop.{d:%Y-%m-%d}.ymgr"
+            for _ in range(3):
+                got = rows(text(path))
+                if got:
+                    play_rows += got
+                    break
+                time.sleep(10)
     if not play_rows:  # (13/12) ימות שומרים בתת-תיקייה: Log/LogPlaybackPlayStop/LogPlaybackPlayStop.YYYY-MM.ymgr (+ קבצים יומיים - לא קוראים, כפול)
         for m in months:
             play_rows += rows(text(f"ivr2:/Log/LogPlaybackPlayStop/LogPlaybackPlayStop.{m}.ymgr"))

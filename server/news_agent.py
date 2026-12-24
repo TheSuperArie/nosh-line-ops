@@ -283,6 +283,19 @@ def media_audio(url, say_mp3):
             except OSError:
                 pass
 
+_fallback = {"last": 0.0, "rows": []}
+
+def note_fallback(i, why):
+    """(24/12) רושם ב-AgentCode/news_fallback<שלוחה>.txt למה מבזק עלה כטקסט בקול של ימות (לכל היותר פעם ב-5 דקות)."""
+    _fallback["rows"] = (_fallback["rows"] + [f"{datetime.now(IL):%d/%m %H:%M} {i:03d} {why}"])[-20:]
+    if time.time() - _fallback["last"] < 300:
+        return
+    _fallback["last"] = time.time()
+    try:
+        ym("UploadTextFile", what=f"ivr2:/AgentCode/news_fallback{EXT.replace('/', '_')}.txt", contents="\n".join(_fallback["rows"]))
+    except Exception:  # noqa
+        pass
+
 def put_item(i, it):
     """מעלה מבזק למקום i: שמע מוכן, ואם לא הצליח - טקסט להקראה של ימות."""
     if it.get("media"):
@@ -296,12 +309,19 @@ def put_item(i, it):
         if len(it.get("txt") or "") < 15:
             return "skip"  # סרטון בלי טקסט שלא הצליח - מדלגים
     data = render(it["say"])
-    if data:
-        r = upload_audio(f"ivr2:{EXT}/{i:03d}.wav", data)
+    why = "הקראה (edge-tts) נכשלה"
+    for _try in range(3 if data else 0):  # (24/12) ימות דוחה/נתקעת לפעמים בהעלאת שמע - מנסים שוב לפני שנופלים לטקסט
+        try:
+            r = upload_audio(f"ivr2:{EXT}/{i:03d}.wav", data)
+        except Exception as e:  # noqa
+            r = {"message": str(e)[:120]}
         if r.get("responseStatus") == "OK":
             ym("FileAction", action="delete", what=f"ivr2:{EXT}/{i:03d}.tts")  # אם נשאר טקסט ישן באותו מקום
             return "wav"
-        log("audio upload error", r)
+        why = "העלאת שמע לימות נכשלה: " + str(r.get("message") or r)[:150]
+        log("audio upload error", why)
+        time.sleep(5)
+    note_fallback(i, why)
     ym("FileAction", action="delete", what=f"ivr2:{EXT}/{i:03d}.wav")
     r = ym("UploadTextFile", what=f"ivr2:{EXT}/{i:03d}.tts", contents=it["say"])
     return "tts" if r.get("responseStatus") == "OK" else None

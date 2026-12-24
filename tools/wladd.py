@@ -8,8 +8,10 @@ def call(name, **p):
 ev = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
 nums = [re.sub(r"\D", "", n) for n in str((ev.get("client_payload") or {}).get("wl", "")).split(",")]
 nums = ["0" + n[3:] if n.startswith("972") else n for n in nums if n]
-cur = (call("GetTextFile", what="ivr2:/WhiteList.ini").get("contents") or "").split("\n")
-cur = [c.strip() for c in cur if c.strip()]
+got = call("GetTextFile", what="ivr2:/WhiteList.ini")
+cur = [c.strip() for c in (got.get("contents") or "").split("\n") if c.strip()]
+if got.get("responseStatus") != "OK" or len(cur) < 10:  # (24/12) קריאה ריקה בזמן תקלה בימות - לא דורסים את הרשימה
+    raise SystemExit(f"::error title=WL::הרשימה לא נקראה מימות ({len(cur)} שורות) - לא שונה כלום")
 added = [n for n in nums if re.fullmatch(r"0\d{8,9}", n) and n not in cur]
 if added:
     r = call("UploadTextFile", what="ivr2:/WhiteList.ini", contents="\n".join(cur + added))
