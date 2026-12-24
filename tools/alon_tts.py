@@ -22,7 +22,7 @@ async def one(i, part, sem):
     while time.time() - T0 < LIMIT:
         async with sem:
             try:
-                await asyncio.wait_for(edge_tts.Communicate(part, A.VOICE, rate=A.RATE).save(p), 60)
+                await asyncio.wait_for(edge_tts.Communicate(part, A.VOICE, rate=A.RATE).save(p), 120)
                 heb = len(re.findall(r"[א-ת]", part))
                 if os.path.getsize(p) > 1000 and os.path.getsize(p) / 6000 > heb / 30:
                     stat["ok"] += 1
@@ -35,8 +35,8 @@ async def one(i, part, sem):
 
 
 async def section(text):
-    sem = asyncio.Semaphore(3)
-    return await asyncio.gather(*[one(i, p, sem) for i, p in enumerate(A.chunks(text, 700))])
+    sem = asyncio.Semaphore(4)
+    return await asyncio.gather(*[one(i, p, sem) for i, p in enumerate(A.small_chunks(text))])
 
 
 for ext in exts:

@@ -376,6 +376,27 @@ def chunks(t, size=2500):
     return out
 
 
+def small_chunks(t, size=250):
+    """(24/12) קטעים קצרים בגבול משפט/פסיק/מילה - כששירות ההקראה עמוס, קטע ארוך נופל וקצר עובר."""
+    out, cur = [], ""
+    for s in re.split(r"(?<=[.?!:,;])\s+", t.strip()):
+        while len(s) > size:
+            cut = s.rfind(" ", 0, size)
+            cut = cut if cut > 0 else size
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(s[:cut])
+            s = s[cut:].strip()
+        if cur and len(cur) + len(s) + 1 > size:
+            out.append(cur)
+            cur = ""
+        cur += (" " if cur else "") + s
+    if cur:
+        out.append(cur)
+    return [x for x in out if re.search(r"\w", x)]
+
+
 def render(text, rate=None):
     """מקריא טקסט ארוך בחלקים ומחזיר נתיב mp3 מוקטן (מונו 16k), או זורק שגיאה."""
     rate = rate or RATE
@@ -383,17 +404,27 @@ def render(text, rate=None):
     tmp = tempfile.gettempdir()
     raw = os.path.join(tmp, f"alon_{uuid.uuid4().hex}.mp3")
     with open(raw, "wb") as out:
-        for part in chunks(text):
+        todo = [(c, True) for c in chunks(text)]
+        while todo:
+            part, big = todo.pop(0)
             p = os.path.join(tmp, f"alon_{uuid.uuid4().hex}.mp3")
-            for attempt in range(6):  # השירות של מיקרוסופט לפעמים מגביל זמנית ("No audio was received")
+            err = "empty"
+            for attempt in range(1 if big and len(part) > 250 else 10):  # "No audio was received" = השירות עמוס
                 try:
-                    asyncio.run(asyncio.wait_for(edge_tts.Communicate(part, VOICE, rate=rate).save(p), 240))
+                    asyncio.run(asyncio.wait_for(edge_tts.Communicate(part, VOICE, rate=rate).save(p), 240 if big else 120))
                     if os.path.getsize(p) > 1000:
+                        err = ""
                         break
                 except Exception as e:  # noqa: BLE001
-                    if attempt == 5:
-                        raise RuntimeError("tts failed: " + str(e)[:120])
-                    time.sleep(15 * (attempt + 1))
+                    err = str(e)[:120] or type(e).__name__
+                time.sleep(min(5 * (attempt + 1), 30))
+            if err and big and len(part) > 250:  # (24/12) קטע ארוך נפל - מחלקים לקצרים
+                todo = [(c, False) for c in small_chunks(part)] + [(c, False) for x, _ in todo for c in small_chunks(x)]
+                if os.path.exists(p):
+                    os.remove(p)
+                continue
+            if err:
+                raise RuntimeError("tts failed: " + err)
             out.write(open(p, "rb").read())
             os.remove(p)
     small = raw + ".small.mp3"

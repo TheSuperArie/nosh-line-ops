@@ -197,6 +197,26 @@ def tts_lib():
 
 _tts_err = {"why": ""}
 
+def small_chunks(t, size=250):
+    """(24/12) קטעים קצרים בגבול משפט/פסיק/מילה - כששירות ההקראה עמוס, קטע ארוך נופל וקצר עובר."""
+    out, cur = [], ""
+    for s in re.split(r"(?<=[.?!:,;])\s+", t.strip()):
+        while len(s) > size:
+            cut = s.rfind(" ", 0, size)
+            cut = cut if cut > 0 else size
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(s[:cut])
+            s = s[cut:].strip()
+        if cur and len(cur) + len(s) + 1 > size:
+            out.append(cur)
+            cur = ""
+        cur += (" " if cur else "") + s
+    if cur:
+        out.append(cur)
+    return [x for x in out if re.search(r"\w", x)]
+
 def render(text, tries=2):
     """מחזיר בתים של mp3, או None אם נכשל. (24/12) שני ניסיונות, והסיבה לכישלון נשמרת ב-_tts_err."""
     lib = tts_lib()
@@ -207,8 +227,10 @@ def render(text, tries=2):
         path = os.path.join(tempfile.gettempdir(), f"nosh_{uuid.uuid4().hex}.mp3")
         t0 = time.time()
         try:
-            asyncio.run(asyncio.wait_for(lib.Communicate(text, VOICE, rate=RATE).save(path), 60 if n == 0 else 90))  # לא להיתקע
-            data = open(path, "rb").read()
+            data = b""
+            for part in ([text] if n == 0 else small_chunks(text)):  # (24/12) ניסיון שני - בקטעים קצרים, שעוברים גם כשהשירות עמוס
+                asyncio.run(asyncio.wait_for(lib.Communicate(part, VOICE, rate=RATE).save(path), 60))  # לא להיתקע
+                data += open(path, "rb").read()
             heb = len(re.findall(r"[א-ת]", text))
             if len(data) < 1000:
                 _tts_err["why"] = f"empty audio {len(data)}"
