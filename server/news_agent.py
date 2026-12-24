@@ -195,31 +195,38 @@ def tts_lib():
         _tts = edge_tts
     return _tts
 
-def render(text):
-    """מחזיר בתים של mp3, או None אם נכשל."""
+_tts_err = {"why": ""}
+
+def render(text, tries=2):
+    """מחזיר בתים של mp3, או None אם נכשל. (24/12) שני ניסיונות, והסיבה לכישלון נשמרת ב-_tts_err."""
     lib = tts_lib()
     if not lib:
+        _tts_err["why"] = "edge-tts לא מותקן"
         return None
-    path = os.path.join(tempfile.gettempdir(), f"nosh_{uuid.uuid4().hex}.mp3")
-    try:
-        asyncio.run(asyncio.wait_for(lib.Communicate(text, VOICE, rate=RATE).save(path), 60))  # לא להיתקע
-        data = open(path, "rb").read()
-        if len(data) < 1000:
-            log("tts: empty audio", len(data))
-            return None
-        heb = len(re.findall(r"[א-ת]", text))
-        if heb >= 20 and len(data) / 6000 < heb / 30:  # הקול דילג על העברית (כמו Remy ב-02/12) - לא מעלים
-            log(f"tts: audio too short for the text ({len(data) / 6000:.1f}s, {heb} letters) - voice not reading Hebrew?")
-            return None
-        return data
-    except Exception as e:  # noqa
-        log("tts error:", str(e)[:150])
-        return None
-    finally:
+    for n in range(tries):
+        path = os.path.join(tempfile.gettempdir(), f"nosh_{uuid.uuid4().hex}.mp3")
+        t0 = time.time()
         try:
-            os.remove(path)
-        except OSError:
-            pass
+            asyncio.run(asyncio.wait_for(lib.Communicate(text, VOICE, rate=RATE).save(path), 60 if n == 0 else 90))  # לא להיתקע
+            data = open(path, "rb").read()
+            heb = len(re.findall(r"[א-ת]", text))
+            if len(data) < 1000:
+                _tts_err["why"] = f"empty audio {len(data)}"
+            elif heb >= 20 and len(data) / 6000 < heb / 30:  # הקול דילג על העברית (כמו Remy ב-02/12) - לא מעלים
+                _tts_err["why"] = f"audio too short ({len(data) / 6000:.1f}s, {heb} letters)"
+            else:
+                return data
+        except Exception as e:  # noqa
+            _tts_err["why"] = f"{type(e).__name__} {str(e)[:120]} ({time.time() - t0:.0f}s)"
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        log("tts error:", _tts_err["why"])
+        if n < tries - 1:
+            time.sleep(3)
+    return None
 
 def upload_audio(path, data):
     b = "----nosh" + uuid.uuid4().hex
@@ -309,7 +316,7 @@ def put_item(i, it):
         if len(it.get("txt") or "") < 15:
             return "skip"  # סרטון בלי טקסט שלא הצליח - מדלגים
     data = render(it["say"])
-    why = "הקראה (edge-tts) נכשלה"
+    why = "הקראה (edge-tts) נכשלה: " + _tts_err["why"]
     for _try in range(3 if data else 0):  # (24/12) ימות דוחה/נתקעת לפעמים בהעלאת שמע - מנסים שוב לפני שנופלים לטקסט
         try:
             r = upload_audio(f"ivr2:{EXT}/{i:03d}.wav", data)
