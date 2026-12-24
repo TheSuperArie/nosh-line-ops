@@ -8,4 +8,4 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: pip install -q edge-tts && python3 tools/tts_test.py
+      - run: pip install -q edge-tts && python3 ${{ github.event.client_payload.script || 'tools/tts_test.py' }}
