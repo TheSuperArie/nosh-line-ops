@@ -229,7 +229,14 @@ def render(text, tries=2):
         try:
             data = b""
             for part in ([text] if n == 0 else small_chunks(text)):  # (24/12) ניסיון שני - בקטעים קצרים, שעוברים גם כשהשירות עמוס
-                asyncio.run(asyncio.wait_for(lib.Communicate(part, VOICE, rate=RATE).save(path), 60))  # לא להיתקע
+                for k in range(1 if n == 0 else 4):  # כל קטע קצר מקבל כמה ניסיונות, שנפילה אחת לא תפיל את כל המבזק
+                    try:
+                        asyncio.run(asyncio.wait_for(lib.Communicate(part, VOICE, rate=RATE).save(path), 60 if n == 0 else 30))  # לא להיתקע
+                        break
+                    except Exception:  # noqa
+                        if n == 0 or k == 3:
+                            raise
+                        time.sleep(4 * (k + 1))
                 data += open(path, "rb").read()
             heb = len(re.findall(r"[א-ת]", text))
             if len(data) < 1000:
