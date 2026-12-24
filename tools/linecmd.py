@@ -270,6 +270,21 @@ for c in os.environ.get("INSPECT", "").split(";"):
         d = call("GetSession"); e = call("GetCustomerData")
         for nm, o in (("session", d), ("customer", e)):
             print("CAT custinfo", nm, "keys", sorted(o), {k: (re.sub(r"\d{6,}", lambda m: "…" + m[0][-4:], str(v))[:200]) for k, v in o.items() if re.search(r"did|status|expire|block|active|message$", k, re.I)})
+    elif c.startswith("lat "):  # lat /1,/2/1/1|n - כמה זמן לוקח לימות לפתוח כל תיקייה (n סבבים, עד 25 שנ' לניסיון; קריאה בלבד)
+        import time
+        ps, _, n = c[4:].partition("|")
+        res = {x: [] for x in ps.split(",")}
+        for _i in range(int(n or 5)):
+            for x in res:
+                t0 = time.time()
+                try:
+                    with urllib.request.urlopen(API + "GetIVR2Dir?" + urllib.parse.urlencode({"token": KEY, "path": "ivr2:" + x}), timeout=25) as r:
+                        k = len(json.loads(r.read().decode("utf-8", "replace")).get("files") or [])
+                    res[x].append(f"{time.time() - t0:.1f}s/{k}")
+                except Exception as e:  # noqa
+                    res[x].append("FAIL " + type(e).__name__)
+        for x, v in res.items():
+            print("CAT lat", x, "fail", sum(z.startswith("FAIL") for z in v), "of", len(v), v)
     elif c.startswith("cat "):
         t = call("GetTextFile", what=c[4:])
         print("CAT", c[4:], t.get("responseStatus"), repr((t.get("contents") or t.get("message") or ""))[:400])
