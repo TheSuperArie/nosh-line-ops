@@ -1,6 +1,6 @@
 """סוכן המבזקים לקו נווה שלום (שלוחה 1).
 מאזין לזרם האירועים של אותנטי ניוז (מתעדכן מיד כשעולה מבזק), ובנוסף בודק כל דקה ליתר ביטחון.
-כל מבזק חדש מוקרא מראש לקובץ שמע (edge-tts, קול גבר "אברי") ועולה לשלוחה 1 - החדש ביותר ראשון. שומר עד 250 מבזקים מ-15 השעות האחרונות.
+כל מבזק חדש מוקרא מראש לקובץ שמע (edge-tts, קול גבר "אברי") ועולה לשלוחה 1 - החדש ביותר ראשון. שומר עד 100 מבזקים (שלוחה 1 וגם 8/1/1).
 אם ההקראה נכשלת - נופל לקובץ הקראה של ימות (.tts) כמו קודם.
 בשבת ויום טוב - לא עושה כלום (שומר שבת), ובמוצאי שבת משלים.
 הפעלה: YM_TOKEN=... python3 news_agent.py        (או --once לריצה אחת)"""
@@ -15,7 +15,7 @@ SITE = os.environ.get("NEWS_SITE", "https://authenti.newsupdates.click")
 API = "https://www.call2all.co.il/ym/api/"
 KEY = os.environ.get("YM_TOKEN", "").strip()
 EXT = os.environ.get("NEWS_EXT", "/8/1/1")  # 25/11: אותנטי ניוז עבר ל-8/1/1 (בשלוחה 1 עכשיו הגזרה)
-KEEP = int(os.environ.get("NEWS_KEEP", "250" if EXT == "/1" else "30"))
+KEEP = int(os.environ.get("NEWS_KEEP", "100" if EXT in ("/1", "/8/1/1") else "30"))  # 25/12: 100 בשלוחה 1 וב-8/1/1 (ביקש)
 STATE = os.environ.get("NEWS_STATE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "news_auth811_state.json"))  # מצב חדש אחרי ההחלפה
 IL = ZoneInfo("Asia/Jerusalem")
 VOICE = os.environ.get("NEWS_VOICE", "he-IL-AvriNeural")  # 02/12: Remy הוסר אצל מיקרוסופט וקורא רק מספרים בצרפתית -> חזרה לאברי
