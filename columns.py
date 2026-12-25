@@ -316,7 +316,67 @@ def body_paragraphs(page: str, ld: dict) -> list:
                difflib.SequenceMatcher(None, n, re.sub(r"\W+", "", q)).ratio() > 0.9)) for q in clean[-12:]):
             continue
         clean.append(p)
-    return fix_glued_heads(clean, page)
+    return fix_glued_heads(respace(drop_short_quotes(clean), page), page)
+
+
+def drop_short_quotes(paras: list) -> list:
+    """25/12 (לימור): ציטוט מודגש מקוצר (אותן מילים באותו סדר, עם השמטות) שיצא כפסקה כפולה ליד הפסקה המלאה."""
+    def toks(x): return [t for t in (re.sub(r"\W+", "", w) for w in x.split()) if t]
+    tk = [[] if p.startswith("§§") else toks(p) for p in paras]
+    out = []
+    for i, p in enumerate(paras):
+        a = tk[i]
+        dup = False
+        if len(a) >= 12:
+            for j in range(max(0, i - 4), min(len(paras), i + 5)):
+                if j == i or len(tk[j]) <= len(a):
+                    continue
+                it = iter(tk[j])
+                if all(any(x == y for y in it) for x in a):  # כל המילים, לפי הסדר, בתוך פסקה ארוכה יותר
+                    dup = True
+                    break
+        if dup:
+            print(f"  (short pull-quote dropped: {p[:60]})", flush=True)
+        else:
+            out.append(p)
+    return out
+
+
+def respace(paras: list, page: str) -> list:
+    """25/12 (זהבי): ירידת שורה (<br>) נעלמה והמילים נדבקו ("1לפני", "מלחמותאתה"). מחזירים רווחים מהמקור - רק רווחים, בלי לשנות תו."""
+    t = page or ""
+    for a, b in ((r"\\+u003c", "<"), (r"\\+u003e", ">"), (r"\\+u0026", "&"), (r"\\+[rnt]", " "), (r"\\+", "")):
+        t = re.sub(a, b, t)
+    t = re.sub(r"</?(?:br|p|div|li|h[1-6])\b[^>]*>", " ", t)
+    t = html.unescape(re.sub(r"<[^>]+>", "", t))
+    idx = [i for i, c in enumerate(t) if not c.isspace()]
+    flat = "".join(t[i] for i in idx)
+    out = []
+    for p in paras:
+        key = re.sub(r"\s+", "", p)
+        best, k = p, flat.find(key) if len(key) > 30 and not p.startswith("§§") else -1
+        while k >= 0:
+            c = " ".join(t[idx[k]:idx[k + len(key) - 1] + 1].split())
+            if len(c.split()) > len(best.split()):
+                best = c
+            k = flat.find(key, k + 1)
+        out.append(best)
+    return out
+
+
+def split_mid_heads(paras: list, heads: list) -> list:
+    """25/12 (כספית): כותרת ממוספרת ("2. חוזר למקום הפשע") שנשארה באמצע פסקה - מפצלים שם."""
+    out = list(paras)
+    for hd in heads:
+        if not re.match(r"\d+[.)]\s*\S+", hd) or any(q.startswith("§§") and _norm(q) == _norm(hd) for q in out):
+            continue
+        rx = re.compile(r"(?<=[.!?\"”״])\s+" + r"\s+".join(map(re.escape, hd.split())) + r"[\s.:–-]+(?=\S)")
+        hit = [(i, m) for i, p in enumerate(out) if not p.startswith("§§") for m in rx.finditer(p)]
+        if len(hit) == 1:
+            i, m = hit[0]
+            out[i:i + 1] = [out[i][:m.start()].strip(), "§§" + hd, out[i][m.end():].strip()]
+            print(f"  (mid subhead split: {hd})", flush=True)
+    return out
 
 
 def fix_glued_heads(paras: list, page: str) -> list:
@@ -355,7 +415,7 @@ def fix_glued_heads(paras: list, page: str) -> list:
             print(f"  (glued subhead fixed: {hd})", flush=True)
             break
         out = [x for x in out if x]
-    return out
+    return split_mid_heads(out, heads)
 
 
 def get_article(url: str, il: bool = False) -> dict:
@@ -413,6 +473,11 @@ def links_for(src: str, arg) -> list:
     if src == "mr":
         st, pg = fetch(f"https://www.makorrishon.co.il/writer/{arg}", il=True)
         urls = re.findall(r'href="(/(?:[a-z0-9_-]+/)*article/\d+)"', pg)
+        # 25/12 (חגי סגל): לפעמים הדף מגיע בלי קישורים, רק נתוני JSON - לוקחים משם את מספרי הכתבות
+        have = {u.rsplit("/", 1)[1] for u in urls}
+        for i in dict.fromkeys(re.findall(r'/article/(\d{5,8})\\*"', pg)):
+            if i not in have:
+                urls.append(f"/news/article/{i}")
         return [("https://www.makorrishon.co.il" + u, True) for u in urls]
     if src == "maariv":
         st, pg = fetch(f"https://www.maariv.co.il/journalists/{arg}")
@@ -612,9 +677,9 @@ def okn_extract(doc, name):
     lines = [l for b in pg.get_text("dict")["blocks"] for l in b.get("lines", [])]
     words = pg.get_text("words")
     hx0, hx1 = halves[tag_half]
-    title = " ".join("".join(s["text"] for s in l["spans"]).strip() for l in sorted([l for l in lines if hx0 - 2 <= (l["bbox"][0] + l["bbox"][2]) / 2 <= hx1 + 2 or W >= 1000 and len(halves) == 2 and False], key=lambda l: (l["bbox"][1], -l["bbox"][2]))
+    title = " ".join(okn_line_text(l, words).strip() for l in sorted([l for l in lines if hx0 - 2 <= (l["bbox"][0] + l["bbox"][2]) / 2 <= hx1 + 2 or W >= 1000 and len(halves) == 2 and False], key=lambda l: (l["bbox"][1], -l["bbox"][2]))
                      if max(s["size"] for s in l["spans"]) > 40)
-    sub = " ".join("".join(s["text"] for s in l["spans"]).strip() for l in lines
+    sub = " ".join(okn_line_text(l, words).strip() for l in lines
                    if hx0 - 2 <= (l["bbox"][0] + l["bbox"][2]) / 2 <= hx1 + 2 and any(abs(s["size"]-18) < 1.5 and "FrankRe" in s["font"] and s["color"] == 0 for s in l["spans"]))
     out_lines = []
     order = [tag_half] + [h for h in range(len(halves)) if h != tag_half]
@@ -697,7 +762,8 @@ def weekend_ok(src: str, a: dict, fri: date | None) -> bool:
 def main_pick(arts: list) -> dict:
     """הטור העיקרי של הכותב בסוף השבוע: קודם טור (לא ריאיון / ידיעה קצרה), ואז הארוך."""
     def words(a): return sum(len(p.split()) for p in a["paras"])
-    def is_col(a): return not INTERVIEW.search((a.get("title", "") + " " + a.get("sub", ""))[:400]) and words(a) >= 400
+    def solo(a): return not re.search(r"\S\s*(,|\||/| ו-)\s*\S", a.get("author", "") or "")  # 25/12 (ליבסקינד): כתבה משותפת עם עוד כותב = לא הטור
+    def is_col(a): return solo(a) and not INTERVIEW.search((a.get("title", "") + " " + a.get("sub", ""))[:400]) and words(a) >= 400
     return max(arts, key=lambda a: (is_col(a), words(a)))
 
 
@@ -982,6 +1048,15 @@ def do_scan(arg: str) -> None:
         except Exception as e:  # noqa: BLE001
             print(f"::warning title=WRITER {name}::{type(e).__name__}: {e}", flush=True)
             arts = []
+        if any(status_of(a) == 1 for a in arts):
+            wk.setdefault("found", {})[name] = main_pick([a for a in arts if status_of(a) == 1])["url"]
+        elif not arts and wk.get("found", {}).get(name):  # 25/12: נמצא בסריקה קודמת הבוקר ונעלם עכשיו - משתמשים במה שנמצא
+            try:
+                a = get_article(wk["found"][name], il=any(x[0] in NEEDS_IL for x in sources))
+                arts = [a] if a.get("paras") and status_of(a) == 1 else []
+                print(f"::notice title=KEEP {name}::{len(arts)} from an earlier scan", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"::warning title=KEEP {name}::{type(e).__name__}: {e}", flush=True)
         if not arts:
             missing.append(name)
         free_arts = [a for a in arts if status_of(a) == 1]
