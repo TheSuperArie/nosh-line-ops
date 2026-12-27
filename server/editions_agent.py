@@ -34,7 +34,7 @@ JOBS = [  # (מזהה, ערוץ, מה לחפש, ימים, (h1, h2), תיקייה
     ("ED13", "13", "המהדורה המרכזית", SUN_THU, (21, 3), "/2/3", 15, "מהדורה 13"),
     ("ED13S", "13", "מהדורת השבת", SAT, (20, 3), "/2/3", 15, "מהדורה 13"),
     ("DRUCKER", "13", "@drucker", SUN_THU, (20, 3), "/2/2", 15, "רביב דרוקר"),
-    ("OLF", "12", "אולפן שישי", SAT, (18, 3), "/2/2", 15, "אולפן שישי"),
+    ("OLF", "12", "אולפן שישי", SAT, (18, 8), "/2/2", 15, "אולפן שישי"),
     ("MEET", "12", "https://www.mako.co.il/mako-vod-channel2-news/meet_the_press", SAT, (21, 3), "/2/2", 15, "פגוש את העיתונות"),
 ]
 EVERY = {"12": 20 * 60, "13": 10 * 60}  # כל כמה זמן לבדוק בתוך החלון
@@ -448,7 +448,9 @@ def latest12(what, st):
 
 def mako_stream(ep_url):
     page = mako_get(ep_url)
-    paths = list(dict.fromkeys(p.replace("\\/", "/") for p in re.findall(r'(/i/[^"\'\s<>]+?\.csmil/master\.m3u8)', page.replace("\\/", "/"))))
+    # (27/12) מאקו התחילו לפרסם חלק מהפרקים בכתובת אחרת: cloudfront.net/hls/VOD/....csmil/index.m3u8 במקום /i/....csmil/master.m3u8.
+    # אותו נתיב עם master.m3u8 עובד ב-mako-vod.akamaized.net עם אותו כרטיס.
+    paths = list(dict.fromkeys(p + "master.m3u8" for p in re.findall(r'(/(?:i|hls)/[^"\'\s<>]+?\.csmil/)(?:master|index)\.m3u8', page.replace("\\/", "/"))))
     if not paths:
         raise RuntimeError("לא נמצא נתיב csmil בדף הפרק (%d תווים)" % len(page))
     path = paths[0]
