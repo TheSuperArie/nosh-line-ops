@@ -34,7 +34,21 @@ def call(name, **p):
 
 
 def text(path):
-    return call("GetTextFile", what=path).get("contents") or ""
+    """(27/12) קובץ טקסט מעל 1 מגה חוזר ריק מ-GetTextFile (היומן החודשי עבר את זה) - ואז מורידים אותו כקובץ."""
+    t = call("GetTextFile", what=path).get("contents") or ""
+    for i in range(3):
+        if t:
+            break
+        try:
+            with urllib.request.urlopen(API + "DownloadFile?" + urllib.parse.urlencode({"token": KEY, "path": path}), timeout=120) as r:
+                got = r.read().decode("utf-8", "replace")
+            if "#" in got[:2000] and "%" in got[:2000]:  # שורות יומן, לא הודעת שגיאה
+                t = got
+            else:
+                break
+        except Exception:  # noqa: BLE001 - בלי פירוט ללוג הציבורי
+            time.sleep(5)
+    return t
 
 
 def rows(t):

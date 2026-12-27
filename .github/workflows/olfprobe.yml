@@ -10,4 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -q "curl_cffi" && python3 tools/olfprobe.py
+      - run: pip install -q "curl_cffi" && sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y ffmpeg >/dev/null && python3 tools/olfprobe.py
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          COLUMNS_CFG: "{}"
