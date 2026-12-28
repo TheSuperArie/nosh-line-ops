@@ -214,14 +214,20 @@ for cookies, client, proxy in [(c, k, "") for c, k in ATTEMPTS] + ([(True, None,
     errs.append((r.stderr or r.stdout).strip())
     print(f"::warning title={LABEL} {client or 'default'} cookies={cookies} proxy={'IL' if proxy else 'no'}::{errs[-1][-300:]}")
 GONE = ("Video unavailable", "Private video", "has been removed", "This video is no longer available")
-# (28/12) הפטריוטים לא מסומנים "נמחק": ב-27.12 יוטיוב ענה "לא זמין" לסירוגין על פרק קיים, והוא סומן בטעות כבוצע ולא עלה.
-# במקום זה - ניסיונות חוזרים (למטה), כולל דרך ישראל, ואם לא הצליח - כישלון גלוי
+# (28/12) "לא זמין" הוא לא בהכרח נמחק: יוטיוב עונה כך לסירוגין על סרטונים קיימים (הפטריוטים 27.12, קטע כנסת 22.12), והם סומנו בטעות כבוצע.
+# הפטריוטים - ניסיונות חוזרים כאן (למטה) ואז כישלון גלוי. סדרות מהשרת (ytline: כנסת, דרשות, פודקאסטים) - לא מסמנים, והשרת מנסה שוב
+# כל 3 שעות עד 8 פעמים (TRY); רק בניסיון האחרון נכשלים בגלוי. ראיונות - כמו קודם (מסמנים ומדלגים, אין להם ניסיון חוזר).
 if not ok and LABEL != "PATRIOTS" and errs and all(any(g in e for g in GONE) for e in errs):
-    # (29/11) הסרטון נמחק/הוסתר - מסמנים כבוצע כדי שהשרת לא ינסה שוב, ויוצאים בלי כישלון (בלי מייל)
-    if not TEST:
-        mark_done(vid)
-    print(f"::notice title={LABEL} skip::{vid} לא זמין ביוטיוב (נמחק/הוסתר) - מדלגים ולא מנסים שוב")
-    sys.exit(0)
+    if LABEL.startswith("INTERVIEWS"):
+        if not TEST:
+            mark_done(vid)
+        print(f"::notice title={LABEL} skip::{vid} לא זמין ביוטיוב (נמחק/הוסתר) - מדלגים ולא מנסים שוב")
+        sys.exit(0)
+    if (os.environ.get("TRY") or "").isdigit() and int(os.environ["TRY"]) < 8:
+        print(f"::warning title={LABEL} later::{vid} לא זמין כרגע ביוטיוב (ניסיון {os.environ['TRY']}/8) - השרת ינסה שוב בעוד 3 שעות")
+        sys.exit(0)
+    print(f"::error title={LABEL}::{vid} לא זמין ביוטיוב גם בניסיון האחרון - לא עלה")
+    sys.exit(1)
 RETRY = int(os.environ.get("RETRY") or 0)
 if not ok and (os.environ.get("WATCH") == "1" or RETRY or LABEL == "PATRIOTS") and RETRY < 6:
     # (30/11) במצב "מחכה מוכן" הפרק נתפס דקה אחרי שעלה, ולפעמים יוטיוב עוד לא הכין את הפורמטים

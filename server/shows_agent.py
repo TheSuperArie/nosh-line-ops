@@ -284,6 +284,7 @@ def cycle(st):
         cfg, vids = YTLINE[k], vids[:15]
         payload = {kk: str(v) for kk, v in cfg.items() if kk in ("folder", "keep", "done", "label", "ch", "plf", "intro")}
         payload["vid"] = ",".join(vids)
+        payload["try"] = str(max(st["ytq"][v]["n"] for v in vids) + 1)  # (28/12) מספר הניסיון - האחרון (8) נכשל בגלוי
         for v in vids:
             st["ytq"][v]["t"], st["ytq"][v]["n"] = time.time(), st["ytq"][v]["n"] + 1
         try:
