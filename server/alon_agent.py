@@ -143,7 +143,8 @@ def get_text(name):
 def pdf_text(data):
     pypdf = need("pypdf", "pypdf")
     r = pypdf.PdfReader(io.BytesIO(data))
-    return "\n".join((p.extract_text() or "") for p in r.pages)
+    t = "\n".join((p.extract_text() or "") for p in r.pages)
+    return re.sub(r"[ \t\u00a0]{2,}", " ", t)  # 29/12: "הגיגים  המיועדים" (רווח כפול) - המדור לא זוהה
 
 
 def joke_keys(data):
@@ -169,7 +170,7 @@ def joke_keys(data):
             parts = [p for p in parts if p[1].strip()]
             if not parts:
                 continue
-            line = "".join(t for _, t in parts)
+            line = re.sub(r"\s+", " ", "".join(t for _, t in parts))
             if "הגיגים המיועדים" in line:
                 inside = True
                 continue
