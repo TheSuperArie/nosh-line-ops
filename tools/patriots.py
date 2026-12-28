@@ -214,18 +214,16 @@ for cookies, client, proxy in [(c, k, "") for c, k in ATTEMPTS] + ([(True, None,
     errs.append((r.stderr or r.stdout).strip())
     print(f"::warning title={LABEL} {client or 'default'} cookies={cookies} proxy={'IL' if proxy else 'no'}::{errs[-1][-300:]}")
 GONE = ("Video unavailable", "Private video", "has been removed", "This video is no longer available")
-if not ok and LABEL == "PATRIOTS" and errs and all(any(g in e for g in GONE) for e in errs):
-    # (28/12) הפטריוטים: לא מסמנים "בוצע" - ב-27.12 הפרק היה קיים ורק חסום בחו"ל, וסומן בטעות כנמחק
-    print(f"::error title={LABEL}::{vid} לא זמין גם דרך {'ישראל' if PROXY else 'GitHub (אין מנהרה)'} - לא סומן כבוצע")
-    sys.exit(1)
-if not ok and errs and all(any(g in e for g in GONE) for e in errs):
+# (28/12) הפטריוטים לא מסומנים "נמחק": ב-27.12 יוטיוב ענה "לא זמין" לסירוגין על פרק קיים, והוא סומן בטעות כבוצע ולא עלה.
+# במקום זה - ניסיונות חוזרים (למטה), כולל דרך ישראל, ואם לא הצליח - כישלון גלוי
+if not ok and LABEL != "PATRIOTS" and errs and all(any(g in e for g in GONE) for e in errs):
     # (29/11) הסרטון נמחק/הוסתר - מסמנים כבוצע כדי שהשרת לא ינסה שוב, ויוצאים בלי כישלון (בלי מייל)
     if not TEST:
         mark_done(vid)
     print(f"::notice title={LABEL} skip::{vid} לא זמין ביוטיוב (נמחק/הוסתר) - מדלגים ולא מנסים שוב")
     sys.exit(0)
 RETRY = int(os.environ.get("RETRY") or 0)
-if not ok and (os.environ.get("WATCH") == "1" or RETRY) and RETRY < 6:
+if not ok and (os.environ.get("WATCH") == "1" or RETRY or LABEL == "PATRIOTS") and RETRY < 6:
     # (30/11) במצב "מחכה מוכן" הפרק נתפס דקה אחרי שעלה, ולפעמים יוטיוב עוד לא הכין את הפורמטים
     # ("Requested format is not available") - מחכים 2 דק' ומנסים שוב, עד 6 פעמים
     import time

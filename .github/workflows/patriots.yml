@@ -17,7 +17,7 @@ jobs:
         with: {python-version: "3.12"}
       - uses: denoland/setup-deno@v2
         with: {deno-version: v2.x}
-      # (28/12) לפעמים פרק של הפטריוטים חסום מחוץ לישראל (27.12 לא עלה) - מנהרה לשרת בישראל, כמו ב-interviews.yml
+      # (28/12) לפעמים יוטיוב עונה "לא זמין" לשרתי GitHub על פרק קיים (27.12 לא עלה) - מנהרה לשרת בישראל, כמו ב-interviews.yml
       - name: Tailscale (השרת בישראל כ-Exit Node)
         if: github.event.action == 'patriots'
         continue-on-error: true
