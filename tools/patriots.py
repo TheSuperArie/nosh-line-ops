@@ -185,6 +185,8 @@ if PLF and not TEST:  # רק דרשות מהפלייליסטים של הסדרה
     print(f"::notice title={LABEL} playlist::{vid} in {found}")
 ok = False
 errs = []
+SERIES = LABEL != "PATRIOTS" and not LABEL.startswith("INTERVIEWS")  # סדרות שהשרת מפעיל שוב לבד (ytline)
+WAIT = "ivr2:/AgentCode/yt_wait.json"  # {סרטון: מתי ראינו שהוא שידור מתוזמן/חי שעוד לא נגמר} - השרת לא סופר ניסיון כזה
 # קודם עם עוגיות, ואם יוטיוב חוסם (403) - גם בלי עוגיות
 ATTEMPTS = [(True, None), (True, "web_safari"), (True, "mweb"), (True, "tv"),
             (False, None), (False, "tv"), (False, "web_safari"), (False, "mweb"), (False, "tv_simply")]
@@ -204,6 +206,8 @@ for cookies, client, proxy in [(c, k, "") for c, k in ATTEMPTS] + ([(True, None,
     for f in ("/tmp/raw", "/tmp/meta.txt"):
         if os.path.exists(f):
             os.remove(f)
+    if SERIES:  # (28/12) שידור שרץ עכשיו - לא מורידים באמצע, מחכים שייגמר
+        extra += ["--match-filters", "live_status!=is_live"]
     r = subprocess.run(["yt-dlp"] + extra + ["-f", "bestaudio/best", "-o", "/tmp/raw",
                         "--print-to-file", "%(title)s\t%(timestamp)s", "/tmp/meta.txt",
                         "--no-part", "--no-warnings", f"https://www.youtube.com/watch?v={vid}"], capture_output=True, text=True)
@@ -211,9 +215,17 @@ for cookies, client, proxy in [(c, k, "") for c, k in ATTEMPTS] + ([(True, None,
         ok = True
         print(f"::notice title={LABEL} client::{client or 'default'} cookies={cookies} proxy={'IL' if proxy else 'no'}")
         break
-    errs.append((r.stderr or r.stdout).strip())
+    errs.append((r.stderr or r.stdout).strip() or "live now")
     print(f"::warning title={LABEL} {client or 'default'} cookies={cookies} proxy={'IL' if proxy else 'no'}::{errs[-1][-300:]}")
 GONE = ("Video unavailable", "Private video", "has been removed", "This video is no longer available")
+if not ok and SERIES and any(re.search(r"(live event|Premieres|premiere) .{0,40}(will begin|in \d|shortly|in a few)|will begin in|Premieres in|^live now$|does not pass filter", e) for e in errs):
+    # (28/12) שידור מתוזמן שלא התחיל, או שרץ עכשיו - לא כישלון: השרת בודק שוב כל 3 שעות בלי לבזבז ניסיונות (עד שבוע)
+    if not TEST:
+        w = read_json(WAIT, {})
+        w = {k: t for k, t in (w if isinstance(w, dict) else {}).items() if time.time() - float(t) < 10 * 86400}
+        ym("UploadTextFile", what=WAIT, contents=json.dumps({**w, vid: time.time()}))
+    print(f"::notice title={LABEL} wait::{vid} שידור מתוזמן שעוד לא נגמר - השרת יבדוק שוב בעוד 3 שעות")
+    sys.exit(0)
 # (28/12) "לא זמין" הוא לא בהכרח נמחק: יוטיוב עונה כך לסירוגין על סרטונים קיימים (הפטריוטים 27.12, קטע כנסת 22.12), והם סומנו בטעות כבוצע.
 # הפטריוטים - ניסיונות חוזרים כאן (למטה) ואז כישלון גלוי. סדרות מהשרת (ytline: כנסת, דרשות, פודקאסטים) - לא מסמנים, והשרת מנסה שוב
 # כל 3 שעות עד 8 פעמים (TRY); רק בניסיון האחרון נכשלים בגלוי. ראיונות - כמו קודם (מסמנים ומדלגים, אין להם ניסיון חוזר).

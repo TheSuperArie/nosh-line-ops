@@ -36,6 +36,15 @@ SHOWS = [  # (שם, ימים, שעות, תיקייה, כמה לשמור)
 ]
 
 
+# (28/12) אורך מינימלי בדקות לתוכנית מלאה: ב-28.12 "שניים עד ארבע" עלתה 8.5 דק' מתוך 100 - קצר מזה = מורידים שוב
+MIN_MIN = {"gly": 60, "103": 60, "103b": 60, "seg": 30, "kan": 60, "efr": 80}
+SHORT_GIVEUP = 6  # אחרי 6 ניסיונות קצרים (חצי שעה ויותר) - כנראה באמת תוכנית קצרה, מעלים כמו שהיא
+
+
+class TooShort(RuntimeError):
+    pass
+
+
 STATUS = []
 
 
@@ -236,7 +245,7 @@ def ffmpeg():
     return ff
 
 
-def upload(url, folder, keep, title):
+def upload(url, folder, keep, title, min_min=0):
     small = TMP + ".small.mp3"
     if url.startswith("babli:"):  # וידאו HLS - ffmpeg מוריד ומחלץ שמע ישירות
         title, src = babli_stream(url[6:])
@@ -258,6 +267,10 @@ def upload(url, folder, keep, title):
         raise RuntimeError("ffmpeg failed: " + c.stderr.decode("utf-8", "replace")[:150])
     os.replace(small, TMP)
     mb = os.path.getsize(TMP) / 1048576
+    mins = os.path.getsize(TMP) / 180000  # 24k לשנייה = 180,000 בתים לדקה
+    if mins < min_min:
+        os.remove(TMP)
+        raise TooShort(f"only {mins:.1f} min (expected {min_min}+) - cut file, will retry")
     slot = next_slot(folder, keep)
     out = subprocess.run(["curl", "-sS", "-m", "3600", "-F", f"token={KEY}", "-F", f"path=ivr2:{folder}/{slot}.wav",
                           "-F", "convertAudio=1", "-F", f"file=@{TMP};filename={slot}.mp3", API + "UploadFile"],
@@ -300,7 +313,8 @@ def cycle(st):
             if not fails.get(iid):
                 log("new", name, title[:50], "- downloading")
             try:
-                upload(url, folder, keep, title)
+                upload(url, folder, keep, title, MIN_MIN.get(name, 0) if st.get("short", {}).get(iid, 0) < SHORT_GIVEUP else 0)
+                st.get("short", {}).pop(iid, None)
                 fails.pop(iid, None)
                 if name in ONCE_A_DAY:
                     st.setdefault("done", {})[name] = today
@@ -314,6 +328,9 @@ def cycle(st):
                         log("no video yet", name, title[:50], "- will check again")
                     st["seen"][name].remove(iid)
             except Exception as e:  # noqa: BLE001
+                if isinstance(e, TooShort):
+                    sh = st.setdefault("short", {})
+                    sh[iid] = sh.get(iid, 0) + 1
                 log("FAILED", name, title[:50], str(e)[:200])
                 st["seen"][name].remove(iid)  # ננסה שוב בסבב הבא
         save(st)

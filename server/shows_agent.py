@@ -261,13 +261,12 @@ def cycle(st):
                 st["pending"].append(job)
             status(st, f"חדש ב-{name}: {new[0][:60]}")
     # 1ב. סדרות מיוטיוב: מפעילים, ואם עד הבדיקה הבאה (כל 3 שעות) הסרטון לא ברשימת "בוצע" - שוב (עד 8 פעמים)
+    waiting = None  # (28/12) שידורים מתוזמנים שעוד לא נגמרו (patriots.py רושם) - ניסיון כזה לא נספר, עד שבוע
     due = {}  # (03/12) כמה סרטונים מאותה סדרה - בריצה אחת (VID "a,b,c"), כדי שלא יבטלו זה את זה בתור של GitHub
     for vid, q in list(st.get("ytq", {}).items()):
         cfg = YTLINE.get(q["k"])
-        if not cfg or q["n"] >= 8:
+        if not cfg:
             st["ytq"].pop(vid, None)
-            if cfg:
-                status(st, f"{cfg['name']} {vid} - נכשל 8 פעמים, ויתרתי")
             continue
         if time.time() - q["t"] < 3 * 3600:
             continue
@@ -279,6 +278,24 @@ def cycle(st):
                     continue
             except Exception:  # noqa: BLE001
                 pass
+            if waiting is None:
+                try:
+                    q3 = urllib.parse.urlencode({"token": KEY, "path": "ivr2:/AgentCode/yt_wait.json"})
+                    waiting = json.loads(urllib.request.urlopen(API + "DownloadFile?" + q3, timeout=60).read().decode())
+                    waiting = waiting if isinstance(waiting, dict) else {}
+                except Exception:  # noqa: BLE001
+                    waiting = {}
+            if float(waiting.get(vid) or 0) > q["t"]:
+                q["n"] -= 1
+                q.setdefault("w0", time.time())
+                if time.time() - q["w0"] > 7 * 86400:
+                    st["ytq"].pop(vid, None)
+                    status(st, f"{cfg['name']} {vid} - שידור מתוזמן שלא התחיל שבוע, ויתרתי")
+                    continue
+        if q["n"] >= 8:
+            st["ytq"].pop(vid, None)
+            status(st, f"{cfg['name']} {vid} - נכשל 8 פעמים, ויתרתי")
+            continue
         due.setdefault(q["k"], []).append(vid)
     for k, vids in due.items():
         cfg, vids = YTLINE[k], vids[:15]
