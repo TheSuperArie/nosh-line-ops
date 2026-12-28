@@ -17,6 +17,23 @@ jobs:
         with: {python-version: "3.12"}
       - uses: denoland/setup-deno@v2
         with: {deno-version: v2.x}
+      # (28/12) לפעמים פרק של הפטריוטים חסום מחוץ לישראל (27.12 לא עלה) - מנהרה לשרת בישראל, כמו ב-interviews.yml
+      - name: Tailscale (השרת בישראל כ-Exit Node)
+        if: github.event.action == 'patriots'
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:github
+          version: latest
+          tailscaled-args: --tun=userspace-networking --socks5-server=localhost:1055
+          args: --exit-node=${{ secrets.TS_EXIT_NODE }}
+      - name: מנהרה
+        if: github.event.action == 'patriots'
+        env:
+          TS_EXIT: ${{ secrets.TS_EXIT_NODE }}
+        run: bash tools/tunnel.sh || echo "::warning title=TUNNEL::failed"
       - run: |
           sudo apt-get -qq update > /dev/null || true  # בלי update ה-apt מבקש גרסאות שנמחקו מהשרת (404)
           sudo apt-get -qq install -y --fix-missing ffmpeg > /dev/null

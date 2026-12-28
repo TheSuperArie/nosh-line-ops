@@ -193,7 +193,8 @@ PROXY = os.environ.get("IL_PROXY", "")
 for cookies, client, proxy in [(c, k, "") for c, k in ATTEMPTS] + ([(True, None, PROXY), (True, "tv", PROXY), (False, None, PROXY)] if PROXY else []):
     if proxy and ok:
         break
-    if proxy and not all("unavailable" in e or "isn’t available" in e or "not available in your country" in e for e in errs[:len(ATTEMPTS)]):
+    # (28/12) מספיק שניסיון אחד אמר "לא זמין" - בלי עוגיות יוטיוב מחזיר לפעמים שגיאה אחרת על אותו סרטון חסום
+    if proxy and not any("unavailable" in e or "isn’t available" in e or "not available in your country" in e for e in errs[:len(ATTEMPTS)]):
         break  # לא חסימה גאוגרפית - אין טעם במנהרה
     extra = ["--extractor-args", f"youtube:player_client={client}"] if client else []
     if proxy:
@@ -213,6 +214,10 @@ for cookies, client, proxy in [(c, k, "") for c, k in ATTEMPTS] + ([(True, None,
     errs.append((r.stderr or r.stdout).strip())
     print(f"::warning title={LABEL} {client or 'default'} cookies={cookies} proxy={'IL' if proxy else 'no'}::{errs[-1][-300:]}")
 GONE = ("Video unavailable", "Private video", "has been removed", "This video is no longer available")
+if not ok and LABEL == "PATRIOTS" and errs and all(any(g in e for g in GONE) for e in errs):
+    # (28/12) הפטריוטים: לא מסמנים "בוצע" - ב-27.12 הפרק היה קיים ורק חסום בחו"ל, וסומן בטעות כנמחק
+    print(f"::error title={LABEL}::{vid} לא זמין גם דרך {'ישראל' if PROXY else 'GitHub (אין מנהרה)'} - לא סומן כבוצע")
+    sys.exit(1)
 if not ok and errs and all(any(g in e for g in GONE) for e in errs):
     # (29/11) הסרטון נמחק/הוסתר - מסמנים כבוצע כדי שהשרת לא ינסה שוב, ויוצאים בלי כישלון (בלי מייל)
     if not TEST:
