@@ -213,6 +213,16 @@ def run(t0, t1, test=False):
     else:
         day = t0.strftime("%Y-%m-%d")
         done = done_list()
+        want = (t1 - t0).total_seconds()
+        if day not in done and dur < want - 5 * 60:
+            # (28/12) הקלטה עם חורים (ב-27.12 עלו 38 דק' מתוך 62, והגיבוי המלא מיוטיוב נזרק) - נותנים לגיבוי להעלות (~20:10)
+            log(f"only {dur / 60:.1f} of {want / 60:.0f} min - waiting for the YouTube backup")
+            end = t1 + timedelta(minutes=30)
+            while datetime.now(IL) < end and day not in done:
+                time.sleep(60)
+                done = done_list()
+            if day not in done:
+                log("no backup - uploading the partial recording")
         if day in done:
             log(day, "already on the line (YouTube backup?) - not uploading")
         else:
