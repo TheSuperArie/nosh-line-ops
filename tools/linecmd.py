@@ -157,6 +157,9 @@ for c in os.environ.get("INSPECT", "").split(";"):
         fs = d.get("files") or []
         print("CAT raw", c[4:], "files", len(fs), "dirs", len(d.get("dirs") or []), "keys", list(d.keys()), json.dumps(fs[:2], ensure_ascii=False)[:600],
               "totalMB", round(sum(int(f.get("size") or 0) for f in fs) / 1048576, 1))
+    elif c.startswith("durs "):  # durs path - אורך בדקות + תאריך לכל קובץ (לזהות קבצים קטועים)
+        d = call("GetIVR2Dir", path="ivr2:" + c[5:])
+        print("CAT durs", c[5:], [(f.get("name"), round(float(f.get("duration") or 0) / 60, 1), str(f.get("mtime"))[:16]) for f in d.get("files") or []])
     elif c.startswith("dir "):
         d = call("GetIVR2Dir", path=c[4:])
         print("DIR", c[4:], d.get("responseStatus"), d.get("message", ""), [x.get("name") for x in d.get("dirs") or []],
