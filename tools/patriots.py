@@ -218,7 +218,9 @@ GONE = ("Video unavailable", "Private video", "has been removed", "This video is
 # הפטריוטים - ניסיונות חוזרים כאן (למטה) ואז כישלון גלוי. סדרות מהשרת (ytline: כנסת, דרשות, פודקאסטים) - לא מסמנים, והשרת מנסה שוב
 # כל 3 שעות עד 8 פעמים (TRY); רק בניסיון האחרון נכשלים בגלוי. ראיונות - כמו קודם (מסמנים ומדלגים, אין להם ניסיון חוזר).
 if not ok and LABEL != "PATRIOTS" and errs and all(any(g in e for g in GONE) for e in errs):
-    if LABEL.startswith("INTERVIEWS"):
+    # יוטיוב אומר במפורש שהסרטון פרטי/הוסר - אין טעם לנסות שוב; "This content isn't available" סתמי - כן
+    gone = any(g in e for e in errs for g in ("Private video", "is private", "has been removed", "no longer available"))
+    if gone or LABEL.startswith("INTERVIEWS"):
         if not TEST:
             mark_done(vid)
         print(f"::notice title={LABEL} skip::{vid} לא זמין ביוטיוב (נמחק/הוסתר) - מדלגים ולא מנסים שוב")
