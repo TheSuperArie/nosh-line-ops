@@ -319,7 +319,8 @@ def provision(n, m):
     if ini:
         drop = ("control_play8=", "playfile_control_play_8_goto=", "control_play0=", "playfile_control_play_0_goto=", "control_play#=")
         lines = [ln for ln in ini.splitlines() if not ln.startswith(drop)]
-        lines += ["control_play8=noop", "control_play0=go_to_folder", f"playfile_control_play_0_goto={b}/6", "control_play#=return"]
+        go = "9" if text(f"ivr2:{b}/9/ext.ini").startswith("type=api") else "6"  # (29/12) פרק שעבר לשיחה בשלוחת API (podapi_agent)
+        lines += ["control_play8=noop", "control_play0=go_to_folder", f"playfile_control_play_0_goto={b}/{go}", "control_play#=return"]
         ym("UploadTextFile", what=f"ivr2:/3/{n}/{m}/ext.ini", contents="\n".join(lines))
     log("provisioned", b)
 
@@ -407,34 +408,39 @@ def answer(n, m, sub, rec, key):
     log("answered", b, "followup" if sub == "8" else "question", "done" if done else f"{len(say)} chars")
 
 
-key = gemini_key()
-log("started", "gemini key", "yes" if key else "NO")
-known, last_scan, _pre = set(), 0, []
-while True:
-    try:
-        if time.time() - last_scan > 600:  # פרקים חדשים -> מקש 8 ושלוחות שאלה
-            eps = episodes()
-            for n, m in eps:
-                if (n, m) not in known:
-                    provision(n, m)
-                    known.add((n, m))
-            key = gemini_key() or key
-            last_scan = time.time()
-            if key and not (_pre and _pre[0].is_alive()):  # תמלול מראש ברקע - לא מעכב תשובות לשאלות
-                def pre(eps_, k_):
-                    for n_, m_ in eps_:
-                        try:
-                            transcript(n_, m_, k_)
-                        except Exception as e:  # noqa: BLE001
-                            log("pre-transcript error", n_, m_, str(e)[:160])
-                _pre[:] = [threading.Thread(target=pre, args=(sorted(known), key), daemon=True)]
-                _pre[0].start()
-        for n, m in sorted(known):
-            for sub in ("1", "8"):  # 8 = תגובה אחרי תשובה (תמיד בודקים - שמאזין לא ייתקע בהמתנה)
-                _, _, files = listing(base(n, m) + "/" + sub)
-                for rec in [f for f in files if re.match(r"^\d{3}\.wav$", f)]:
-                    answer(n, m, sub, rec, key)
-                    ym("FileAction", action="delete", what=f"ivr2:{base(n, m)}/{sub}/{rec}")
-    except Exception as e:  # noqa: BLE001
-        log("error", str(e)[:200])
-    time.sleep(EVERY)
+def main():
+    key = gemini_key()
+    log("started", "gemini key", "yes" if key else "NO")
+    known, last_scan, _pre = set(), 0, []
+    while True:
+        try:
+            if time.time() - last_scan > 600:  # פרקים חדשים -> מקש 8 ושלוחות שאלה
+                eps = episodes()
+                for n, m in eps:
+                    if (n, m) not in known:
+                        provision(n, m)
+                        known.add((n, m))
+                key = gemini_key() or key
+                last_scan = time.time()
+                if key and not (_pre and _pre[0].is_alive()):  # תמלול מראש ברקע - לא מעכב תשובות לשאלות
+                    def pre(eps_, k_):
+                        for n_, m_ in eps_:
+                            try:
+                                transcript(n_, m_, k_)
+                            except Exception as e:  # noqa: BLE001
+                                log("pre-transcript error", n_, m_, str(e)[:160])
+                    _pre[:] = [threading.Thread(target=pre, args=(sorted(known), key), daemon=True)]
+                    _pre[0].start()
+            for n, m in sorted(known):
+                for sub in ("1", "8"):  # 8 = תגובה אחרי תשובה (תמיד בודקים - שמאזין לא ייתקע בהמתנה)
+                    _, _, files = listing(base(n, m) + "/" + sub)
+                    for rec in [f for f in files if re.match(r"^\d{3}\.wav$", f)]:
+                        answer(n, m, sub, rec, key)
+                        ym("FileAction", action="delete", what=f"ivr2:{base(n, m)}/{sub}/{rec}")
+        except Exception as e:  # noqa: BLE001
+            log("error", str(e)[:200])
+        time.sleep(EVERY)
+
+
+if __name__ == "__main__":  # (29/12) podapi_agent משתמש בפונקציות של הקובץ הזה
+    main()
