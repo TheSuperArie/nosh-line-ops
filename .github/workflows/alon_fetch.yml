@@ -1,0 +1,33 @@
+name: alon_fetch
+# (29/12) העלון של קולודצקי מהמייל לקו, לבד. כל שעה משני בצהריים עד שישי בבוקר; כשאין חדש - מסתיים תוך שניות. לא רץ בשבת/יו"ט.
+on:
+  schedule:  # UTC
+    - cron: "23 10-23 * * 1"
+    - cron: "23 4-22 * * 2-4"
+    - cron: "23 4-9 * * 5"
+  repository_dispatch:
+    types: [alonfetch]
+concurrency: alon_fetch
+permissions:
+  contents: write
+jobs:
+  f:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q zmanim pypdf
+      - id: shabbat
+        run: python3 tools/shabbat_guard.py
+      - if: steps.shabbat.outputs.ok == 'true'
+        run: python3 tools/alon_fetch.py
+        env:
+          YM_TOKEN: ${{ secrets.YM_TOKEN }}
+          COLUMNS_CFG: ${{ secrets.COLUMNS_CFG }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GK: ${{ secrets.GEMINI_API_KEY_2 }}
+          GK2: ${{ secrets.GEMINI_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ github.event.client_payload.mode }}
