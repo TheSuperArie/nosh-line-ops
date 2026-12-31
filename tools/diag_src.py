@@ -15,19 +15,25 @@ def full(code):
         out.append((i,sp,tx,dt))
     return title,out
 
-s=get(B+"/brodcasts/")
-seen=set()
-for m in re.finditer(r'12:00',s):
-    seg=s[max(0,m.start()-900):m.end()+900]
-    print("S12",re.sub(r"\s+"," ",seg)[:1800]); print()
-hs=set(re.findall(r'href="([^"]*(?:program|c41t4nzV)[^"]*)"[^>]*>(?:(?!</a>).)*?סג.{1,6}ל',s,re.S)); print("SEGL",hs)
-import sys; sys.path.insert(0,"server"); import os; os.environ["YM_TOKEN"]="x"
+import sys, os; sys.path.insert(0,"server"); os.environ["YM_TOKEN"]="x"
 import radio_agent as ra
-for z in ("KIEHEK|FJH","KIEFIM|LEJ","KIEDGK|KIE"):
-    try:
-        u=ra.p103_mp3(z); h=subprocess.run(["curl","-sSIL","-m","60","-A",ra.UA,u],capture_output=True,text=True).stdout
-        print("MP3",z,u,re.findall(r"(?i)content-length: (\d+)|last-modified: (.*)",h))
-    except Exception as e: print("MP3",z,e)
-for u in ("avi301226","saron301226","fat301226"):
-    h=subprocess.run(["curl","-sSIL","-m","60",f"https://galei-israel-od.streamgates.net/Galei_Israel_OD/Audio/{u}.mp3"],capture_output=True,text=True).stdout
-    print("GLYH",u,re.findall(r"(?i)content-length: (\d+)|last-modified: (.*)",h))
+for n in ("אראל-סגל","אראל-סגל-הפודקאסט"):
+    pg=get(B+"/program/"+urllib.parse.quote(n)+".aspx")
+    print("PG",n,len(pg),set(re.findall(r"c41t4nzV[qQ]=([A-Z]+)",pg)))
+    for m in re.finditer(r"(29[./]12[./](?:20)?26|29 בדצמבר|22[./]12[./](?:20)?26|15[./]12[./](?:20)?26)",pg): print("  D",cl(pg[max(0,m.start()-900):m.end()+100])[-260:])
+x=get(ra.SEG)
+for it in re.findall(r"<item>(.*?)</item>",x,re.S)[:25]:
+    print("OMNY",cl((re.search(r"<title>(.*?)</title>",it,re.S) or [0,""])[1].replace("<![CDATA[","").replace("]]>",""))[:90],"|",(re.search(r"<pubDate>(.*?)</pubDate>",it) or [0,""])[1],"|",(re.search(r"<itunes:duration>(.*?)<",it) or [0,""])[1],"|",(re.search(r"episodeType>(.*?)<",it) or [0,""])[1])
+for pid in ("751","264"):
+    x=get(B+f"/rss/mediarss.aspx?programId={pid}&fullMedia=1"); print("RSS",pid,len(x),[cl(t)[:60] for t in re.findall(r"<title>(.*?)</title>",x,re.S)][:12])
+for c in ("FJE",):
+    t,o=full(c); print("PAGE",c,t); [print("   ",y) for y in o]
+import itertools
+# קבצים אפשריים של התוכנית הסולו של אראל ביום ג'
+for p in ("seg","sgl","ere","sga","sag","erl","ers"):
+    for d in ("291226","151226"):
+      for sfx in ("100","","200"):
+        u=f"https://103files.streamgates.net/103files/{p}{d}{sfx}.mp3"
+        h=subprocess.run(["curl","-sSIL","-m","20",u],capture_output=True,text=True).stdout
+        L=[a for a in re.findall(r"(?i)content-length: (\d+)",h) if int(a)>1e6]
+        if L: print("FILE",u,L)
