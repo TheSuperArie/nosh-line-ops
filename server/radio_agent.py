@@ -2,7 +2,9 @@
 מוריד את ה-MP3 ישירות מהאתר ומעלה לשלוחה (ימות ממיר בעצמו). שמות קבצים קבועים: החדש מקבל את המספר הגבוה.
 פתחי וזמרי (גלי ישראל) א'-ה' -> 2/1/1 | ינון מגל ובן כספית (103) ב'-ד' -> 2/1/2 | מחשבות בע"מ (גלצ) ו' -> 2/2
 שניים עד ארבע (103, רון שלום ויואב כהן) א'-ה' -> 2/2 | אראל סג"ל (103, פיד Omny) א'-ה' -> 2/2
-קלמן ליברמן (כאן רשת ב, פיד Omny) א'-ד' -> 2/2 (עולה בערך 10:10)"""
+קלמן ליברמן (כאן רשת ב, פיד Omny) א'-ד' -> 2/2 (עולה בערך 10:10)
+רצועת המאזינים של 103 (12:00-14:00, מגיש אחר כל יום) א'-ה' -> 2/2, רק למגישים שברשימה (CALL_WANT)
+אבי רצון בבוקר + שרון גל (גלי ישראל) -> 2/2"""
 import html, io, json, os, platform, re, stat, subprocess, tarfile, time, urllib.parse, urllib.request
 from datetime import datetime
 try:
@@ -27,17 +29,21 @@ KAN_KL = ("https://www.omnycontent.com/d/playlist/23f697a0-7e6a-4e96-a223-a82c00
 SHOWS = [  # (שם, ימים, שעות, תיקייה, כמה לשמור)
     ("gly", (6, 0, 1, 2, 3), (9, 20), "/2/1/1", 6),
     ("103", (0, 1, 2), (9, 20), "/2/1/2", 6),
-    ("glz", (4,), (7, 15), "/2/2", 20),
-    ("103b", (6, 0, 1, 2, 3), (16, 23), "/2/2", 20),  # שניים עד ארבע - רק מ-16:00 (הפריט מופיע בפיד לפני שהקובץ מוכן)
-    ("seg", (6, 0, 1, 2, 3), (7, 23), "/2/2", 20),  # אראל סג"ל (ביקש 25/11)
-    ("kan", (6, 0, 1, 2, 3), (10, 20), "/2/2", 20),
+    ("glz", (4,), (7, 15), "/2/2", 30),
+    ("103b", (6, 0, 1, 2, 3), (16, 23), "/2/2", 30),  # שניים עד ארבע - רק מ-16:00 (הפריט מופיע בפיד לפני שהקובץ מוכן)
+    ("seg", (6, 0, 1, 2, 3), (7, 23), "/2/2", 30),  # אראל סג"ל (ביקש 25/11)
+    ("kan", (6, 0, 1, 2, 3), (10, 20), "/2/2", 30),
     ("efr", (5, 6, 0, 1, 2, 3), (0, 24), "/2/1/4", 7),  # הרב אפרים בן צבי (103, מוצ"ש 21-23) - ביקש ישראל מנדלסון 10/12; 23/12: שבע אחרונות
-    ("babli", (6, 0, 1, 2, 3, 5), (12, 24), "/2/2", 20),  # מעייריב עם איצלה כץ (בבלי) - ביקש 01/12; עולה בערב ~20:00-22:30  # קלמן ליברמן א'-ד' (ביקש 26/11); ה' רק בשביל ההעלאה הראשונה
+    ("call", (6, 0, 1, 2, 3), (14, 24), "/2/2", 30),  # (31/12) תוכנית המאזינים ב-103, לפי מגיש
+    ("avi", (6, 0, 1, 2, 3), (8, 20), "/2/2", 30),  # (31/12) אבי רצון בבוקר (גלי ישראל, 07:00)
+    ("sharon", (6, 0, 1, 2, 3), (9, 20), "/2/2", 30),  # (31/12) שרון גל (גלי ישראל, 08:00)
+    ("babli", (6, 0, 1, 2, 3, 5), (12, 24), "/2/2", 30),  # מעייריב עם איצלה כץ (בבלי) - ביקש 01/12; עולה בערב ~20:00-22:30  # קלמן ליברמן א'-ד' (ביקש 26/11); ה' רק בשביל ההעלאה הראשונה
 ]
 
 
 # (28/12) אורך מינימלי בדקות לתוכנית מלאה: ב-28.12 "שניים עד ארבע" עלתה 8.5 דק' מתוך 100 - קצר מזה = מורידים שוב
-MIN_MIN = {"gly": 60, "103": 60, "103b": 60, "seg": 30, "kan": 60, "efr": 80}
+MIN_MIN = {"gly": 60, "103": 60, "103b": 60, "seg": 30, "kan": 60, "efr": 80,
+           "call": 60, "avi": 25, "sharon": 25}
 SHORT_GIVEUP = 6  # אחרי 6 ניסיונות קצרים (חצי שעה ויותר) - כנראה באמת תוכנית קצרה, מעלים כמו שהיא
 
 
@@ -140,12 +146,69 @@ def efr():
     return out
 
 
-def gly():
+# (31/12) רצועת המאזינים של 103, 12:00-14:00: לכל מגיש קבוע דף משלו, ומחליף מופיע בדף של המגיש הקבוע עם השם שלו.
+CALL_PAGES = ("ED", "LEJ", "KIE", "FJH")  # סג"ל עצבני, אברי גלעד, ברק סרי, גיא פלג
+CALL_WANT = r"קופמן|אברי גלעד|אראל|סג\W{0,2}ל עצבני|לוינסון|יוסף חדא?ד"
+CALL_BLOCK = r"פלג|ברק סרי"
+CALL_DAYS = 2  # רק מהיומיים האחרונים (שלא יעלו תוכניות ישנות)
+MONTHS = ("ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר")
+
+
+def ep_date(t):
+    """תאריך מתוך כותרת כמו 'התוכנית המלאה 31.12.26' או '30 בדצמבר 2026'."""
+    m = re.search(r"(\d{1,2})[./](\d{1,2})[./](\d{2,4})", t)
+    if m:
+        d, mo, y = (int(x) for x in m.groups())
+    else:
+        m = re.search(r"(\d{1,2}) ב?(" + "|".join(MONTHS) + r") (20\d\d)", t)
+        if not m:
+            return None
+        d, mo, y = int(m.group(1)), MONTHS.index(m.group(2)) + 1, int(m.group(3))
+    try:
+        return datetime(y + 2000 if y < 100 else y, mo, d).date()
+    except ValueError:
+        return None
+
+
+def call_ok(speaker, text):
+    """האם להעלות: שם שכתוב בתיאור הפרק קובע, ואם אין - שם המגיש שמעל הפרק. שם חסום פוסל תמיד."""
+    who = text if re.search(CALL_WANT + "|" + CALL_BLOCK, text) else speaker
+    return bool(re.search(CALL_WANT, who)) and not re.search(CALL_BLOCK, who)
+
+
+CALL_SKIPPED = set()
+
+
+def call():
+    today, out = datetime.now(IL).date(), []
+    clean = lambda x: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", x))).strip()
+    for code in CALL_PAGES:
+        pg = get("https://103fm.maariv.co.il/programs/complete_episodes.aspx?c41t4nzVQ=" + code)
+        blocks = re.split(r'(?=<a href="[^"]*ZrqvnVq=[A-Z]+[^"]*" id="[^"]*fullShowLink_)', pg)[1:]
+        if not blocks:
+            raise RuntimeError("no episodes in 103 page " + code)
+        for b in blocks:
+            sp = re.search(r'Program_Title_Full_\d+"[^>]*>(.*?)</div>', b, re.S)
+            if not sp:
+                continue
+            speaker, text = clean(sp.group(1)), clean(b[sp.end():sp.end() + 700].split("</a>")[0])
+            iid, day = re.search(r"ZrqvnVq=([A-Z]+)", b).group(1), ep_date(text)
+            if not day or not 0 <= (today - day).days <= CALL_DAYS:
+                continue
+            if call_ok(speaker, text):
+                out.append((day, (iid, f"תוכנית המאזינים, {speaker} {day:%d.%m}", f"p103:{iid}|{code}")))
+            elif iid not in CALL_SKIPPED:
+                CALL_SKIPPED.add(iid)
+                log("call: skipping", speaker, f"{day:%d.%m}")
+    return [i for _, i in sorted(out, key=lambda x: x[0], reverse=True)]
+
+
+def gly(word="פתחי"):
     progs = []
     for ep in ("GetProgramShowOnTopMenu", "GetPodcastShowOnTopMenu"):
         progs += json.loads(get(f"https://api_new.radiodarom.co.il/api/Program/{ep}?radioStationId=2") or "[]")
     out = []
-    for p in [p for p in progs if "פתחי" in (p.get("title") or "")][:2]:
+    for p in [p for p in progs if word in (p.get("title") or "")][:2]:
         page = get(f"https://www.gly.co.il/program?id={p['id']}")
         data = json.loads(re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S).group(1))
         for day in (data["props"]["pageProps"]["programData"].get("itemsByDate") or [])[:3]:
@@ -182,6 +245,9 @@ def babli_stream(slug):
 SRC = {
     "babli": babli,
     "gly": gly,
+    "avi": lambda: gly("אבי רצון"),
+    "sharon": lambda: gly("שרון גל"),
+    "call": call,
     "103": lambda: rss("https://103fm.maariv.co.il/rss/mediarss.aspx?programId=262", True),
     "glz": lambda: rss(GLZ, False),
     "103b": lambda: rss("https://103fm.maariv.co.il/rss/mediarss.aspx?programId=627", True),
@@ -189,7 +255,7 @@ SRC = {
     "efr": efr,  # עד 07/12 מפיד Omny (SEG) - דילג על ימים, למשל 6/12
     "kan": lambda: rss(KAN_KL, False),
 }
-FIRST_UPLOAD = {"seg", "kan", "babli", "efr"}  # בהפעלה הראשונה מעלים מיד את החדשה ביותר (ולא רק מהבאה)
+FIRST_UPLOAD = {"seg", "kan", "babli", "efr", "call", "avi", "sharon"}  # בהפעלה הראשונה מעלים מיד את החדשה ביותר (ולא רק מהבאה)
 ONCE_A_DAY = {"kan"}  # הפיד כבד (5MB) - אחרי שעלה הפרק של היום לא בודקים שוב עד מחר
 SEED_ONLY_DAYS = {"kan": (3,), "efr": (1, 2, 3)}  # ביום ה' רק עד שההעלאה הראשונה הצליחה (אין שידור ביום ה')
 

@@ -7,4 +7,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: which ffprobe || (sudo apt-get update -qq; sudo apt-get install -yqq ffmpeg >/dev/null)
       - run: python3 tools/diag_src.py
