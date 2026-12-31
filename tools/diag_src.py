@@ -3,13 +3,6 @@ def get(u):
     r=subprocess.run(["curl","-sSL","-m","60","-A","Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124",u],capture_output=True); return r.stdout.decode("utf-8","replace")
 def cl(s): return re.sub(r"\s+"," ",html.unescape(re.sub(r"<[^>]+>"," ",re.sub(r"<(script|style)[^>]*>.*?</\1>"," ",s,flags=re.S)))).strip()
 B="https://103fm.maariv.co.il"
-home=get(B+"/")
-links={}
-for h,t in re.findall(r'href="([^"]*?/program/[^"]+?\.aspx)"[^>]*>(.*?)</a>',home,re.S):
-    h=urllib.parse.unquote(h); h=h if h.startswith("http") else B+h
-    links.setdefault(h,cl(t))
-print("ALL",list(links.values()))
-s=get(B+"/brodcasts/"); print("SCHED",cl(s)[:6000])
 def full(code):
     ep=get(B+"/programs/complete_episodes.aspx?c41t4nzVQ="+code)
     title=cl((re.search(r"<title>(.*?)</title>",ep,re.S) or [0,""])[1])
@@ -21,11 +14,20 @@ def full(code):
         dt=cl((re.search(r'<div dir="rtl">(.*?)</div>',blk,re.S) or [0,""])[1])
         out.append((i,sp,tx,dt))
     return title,out
-print("FULL3")
-for c in ("LEJ","KIE","FJH"):
-    t,o=full(c); print("PAGE",c,t); [print("   ",x) for x in o]
-# קודים של תוכניות: 3 אותיות מ-D..M; סורקים את הקודים האפשריים של התקופה האחרונה לא ידוע - מחפשים בדף הבית קטעים של המגישים
-for kw in ("לוינסון","חדאד","יוסף חדד"):
-    for m in list(re.finditer(kw,home))[:6]: print("KW",kw,cl(home[max(0,m.start()-300):m.end()+300])[:300])
-for n in ("חיים-לוינסון","יוסף-חדאד","אברי-גלעד","ברק-סרי","חיים-לוינסון-תוכנית-רדיו","יוסף-חדד"):
-    pg=get(B+"/program/"+urllib.parse.quote(n)+".aspx"); print("TRY",n,len(pg),cl((re.search(r"<title>(.*?)</title>",pg,re.S) or [0,""])[1]),set(re.findall(r"c41t4nzV[qQ]=([A-Z]+)",pg)),re.findall(r"programId=(\d+)",pg)[:2])
+
+s=get(B+"/brodcasts/")
+seen=set()
+for m in re.finditer(r'12:00',s):
+    seg=s[max(0,m.start()-900):m.end()+900]
+    print("S12",re.sub(r"\s+"," ",seg)[:1800]); print()
+hs=set(re.findall(r'href="([^"]*(?:program|c41t4nzV)[^"]*)"[^>]*>(?:(?!</a>).)*?סג.{1,6}ל',s,re.S)); print("SEGL",hs)
+import sys; sys.path.insert(0,"server"); import os; os.environ["YM_TOKEN"]="x"
+import radio_agent as ra
+for z in ("KIEHEK|FJH","KIEFIM|LEJ","KIEDGK|KIE"):
+    try:
+        u=ra.p103_mp3(z); h=subprocess.run(["curl","-sSIL","-m","60","-A",ra.UA,u],capture_output=True,text=True).stdout
+        print("MP3",z,u,re.findall(r"(?i)content-length: (\d+)|last-modified: (.*)",h))
+    except Exception as e: print("MP3",z,e)
+for u in ("avi301226","saron301226","fat301226"):
+    h=subprocess.run(["curl","-sSIL","-m","60",f"https://galei-israel-od.streamgates.net/Galei_Israel_OD/Audio/{u}.mp3"],capture_output=True,text=True).stdout
+    print("GLYH",u,re.findall(r"(?i)content-length: (\d+)|last-modified: (.*)",h))
