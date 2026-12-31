@@ -223,9 +223,21 @@ if not ok and SERIES and any(re.search(r"(live event|Premieres|premiere) .{0,40}
     if not TEST:
         w = read_json(WAIT, {})
         w = {k: t for k, t in (w if isinstance(w, dict) else {}).items() if time.time() - float(t) < 10 * 86400}
+        w.pop(vid + ":g", None)
         ym("UploadTextFile", what=WAIT, contents=json.dumps({**w, vid: time.time()}))
     print(f"::notice title={LABEL} wait::{vid} שידור מתוזמן שעוד לא נגמר - השרת יבדוק שוב בעוד 3 שעות")
     sys.exit(0)
+# (31/12) תקלה רגעית: יוטיוב/הרשת לא החזירו שום תשובה על הסרטון, בלי לומר מה מצבו. אם כבר ידוע שזה שידור שממתינים לו -
+# ממשיכים להמתין ולא סופרים ניסיון. ":g" = מתי התחילה התקלה; אחרי 24 שעות רצופות כאלה - כישלון גלוי כרגיל.
+NOANSWER = ("Failed to extract any player response", "No player URL available")
+if not ok and SERIES and not TEST and errs and all(any(g in e for g in NOANSWER) for e in errs):
+    w = read_json(WAIT, {})
+    w = w if isinstance(w, dict) else {}
+    t0 = float(w.get(vid + ":g") or time.time())
+    if time.time() - float(w.get(vid) or 0) < 86400 and time.time() - t0 < 86400:
+        ym("UploadTextFile", what=WAIT, contents=json.dumps({**w, vid: time.time(), vid + ":g": t0}))
+        print(f"::warning title={LABEL} wait::{vid} שידור שממתינים לו, ויוטיוב לא ענה הפעם - לא נספר, השרת יבדוק שוב בעוד 3 שעות")
+        sys.exit(0)
 # (28/12) "לא זמין" הוא לא בהכרח נמחק: יוטיוב עונה כך לסירוגין על סרטונים קיימים (הפטריוטים 27.12, קטע כנסת 22.12), והם סומנו בטעות כבוצע.
 # הפטריוטים - ניסיונות חוזרים כאן (למטה) ואז כישלון גלוי. סדרות מהשרת (ytline: כנסת, דרשות, פודקאסטים) - לא מסמנים, והשרת מנסה שוב
 # כל 3 שעות עד 8 פעמים (TRY); רק בניסיון האחרון נכשלים בגלוי. ראיונות - כמו קודם (מסמנים ומדלגים, אין להם ניסיון חוזר).
