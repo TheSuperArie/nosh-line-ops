@@ -1,0 +1,10 @@
+name: diag_src
+on:
+  push:
+    branches: [diag-src]
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/diag_src.py
