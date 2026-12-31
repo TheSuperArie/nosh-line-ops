@@ -25,7 +25,7 @@ SOURCES = [s for s in os.environ.get("C14_SRC", "").split() if s] or [
 DAYS = (6, 0, 1, 2, 3, 5)  # weekday(): ראשון=6 ... חמישי=3, מוצ"ש=5; בלי שישי (4)
 START, END = os.environ.get("C14_START", "19:00"), os.environ.get("C14_END", "20:00")
 LEAD, TAIL = 20, 75  # שניות לפני/אחרי (כמו בהקלטה מיוטיוב)
-FOLDER, KEEP = "/2/2", 20
+FOLDER, KEEP = "/2/2", 30
 DONE = "ivr2:/AgentCode/c14live_done.json"
 STATE = os.path.join(DIR, "c14rec_state.json")
 STATUS = []
