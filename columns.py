@@ -299,6 +299,8 @@ def body_paragraphs(page: str, ld: dict) -> list:
     clean = []
     for p in paras:
         p = re.sub(r"\s+", " ", p).strip()
+        # 01/01: מייל הכותב / סימן סוף (¿ ■) שנדבקו לסוף הפסקה האחרונה (כספית, בניהו, ימיני)
+        p = re.sub(r"(?:\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\s+[¿■□▪◼●])+\s*$", "", p)
         if p.startswith("§§"):  # כותרת ביניים
             if not (len(p) < 160 and JUNK.search(p)) and not LABEL.match(p[2:]):
                 clean.append(p)
@@ -424,6 +426,20 @@ def get_article(url: str, il: bool = False) -> dict:
     st, page = fetch(url, il=il)
     if st != 200:
         return {"url": url, "err": f"http {st}"}
+    a = _parse_article(url, page)
+    if a.get("free") and sum(len(p.split()) for p in a["paras"]) < 150:
+        # 01/01: בשבע החזיר 200 בלי גוף הכתבה (4 טורים נפלו בבנייה של איציק) - מנסים מהמסלול השני (ישראל/חו"ל)
+        st2, page2 = fetch(url, il=not il)
+        if st2 == 200:
+            b = _parse_article(url, page2)
+            nb = sum(len(p.split()) for p in b["paras"])
+            print(f"::notice title=ALT ROUTE::{url} {sum(len(p.split()) for p in a['paras'])}w -> {nb}w", flush=True)
+            if nb > sum(len(p.split()) for p in a["paras"]):
+                a = b
+    return a
+
+
+def _parse_article(url: str, page: str) -> dict:
     ld = ld_article(page)
     title = html.unescape(ld.get("headline") or meta(page, "og:title") or "").strip()
     title = re.sub(r"\s*[|\-–]\s*(חדשות מעריב|ישראל היום|מעריב|הארץ|ynet|ידיעות אחרונות|מקור ראשון|בשבע|ערוץ 7|JNS)\s*$", "", title)
