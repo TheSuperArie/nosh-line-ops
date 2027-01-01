@@ -299,6 +299,9 @@ def body_paragraphs(page: str, ld: dict) -> list:
     clean = []
     for p in paras:
         p = re.sub(r"\s+", " ", p).strip()
+        # 01/01 (כספית): כיתוב תמונה שנכנס לאמצע פסקה - "תיעוד הדירה ... (צילום: דוברות הליכוד)"
+        p = re.sub(r"(^|(?<=[.!?])\s)[^.!?()]{3,90}\(\s*צילו(?:ם|מים)\s*:[^()]{2,50}\)\s*", r"\1", p).strip()
+        p = re.sub(r"^(§§\d+\.)(?=[^\s\d])", r"\1 ", p)
         # 01/01: מייל הכותב / סימן סוף (¿ ■) שנדבקו לסוף הפסקה האחרונה (כספית, בניהו, ימיני)
         p = re.sub(r"(?:\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\s+[¿■□▪◼●])+\s*$", "", p)
         if p.startswith("§§"):  # כותרת ביניים
@@ -337,6 +340,12 @@ def drop_short_quotes(paras: list) -> list:
                 if all(any(x == y for y in it) for x in a):  # כל המילים, לפי הסדר, בתוך פסקה ארוכה יותר
                     dup = True
                     break
+                # 01/01 (לימור): ציטוט מודגש בניסוח קצת שונה ("רה"מ" במקום "ראש הממשלה"), בלי סימן סוף משפט
+                if not re.search(r"[.!?…:]\W*$", p):
+                    sm = difflib.SequenceMatcher(None, a, tk[j], autojunk=False)
+                    if sum(b.size for b in sm.get_matching_blocks()) >= 0.8 * len(a):
+                        dup = True
+                        break
         if dup:
             print(f"  (short pull-quote dropped: {p[:60]})", flush=True)
         else:
@@ -725,6 +734,16 @@ def okn_extract(doc, name):
             if not cols or cols[-1][-1] - r > 30: cols.append([r])
             else: cols[-1].append(r)
         cr = [max(c) for c in cols]
+        # 01/01 (ינון מגל): טקסט שעוטף תמונה - מילים בודדות באותה שורה נראו כמו "טור" נפרד. טור אמיתי רחוק מקודמו לפחות ברוחב טור
+        pw = sorted(l["bbox"][2] - l["bbox"][0] for l, k in L if k == "p")
+        cw = pw[int(len(pw) * 0.75)] if pw else 0
+        keep = []
+        for c in cols:
+            n = sum(1 for l, k in L if k == "p" and min(c) - 1 <= l["bbox"][2] <= max(c) + 1)
+            if keep and n <= 3 and keep[-1] - max(c) < 0.9 * cw:
+                continue
+            keep.append(max(c))
+        cr = keep or cr
         def colof(l):
             x = l["bbox"][2]
             return min(range(len(cr)), key=lambda i: abs(cr[i] - x) if x <= cr[i] + 8 else 1e9)
@@ -744,18 +763,26 @@ def okn_extract(doc, name):
                 res.append((g[0][1] if len(g) == 1 else "p", t, bb, cr[ci], left))
     return {"page": pi, "title": title, "sub": sub, "lines": res}
 def okn_paragraphs(ex):
-    paras, cur = [], ""
+    paras, cur, prev = [], "", None
     for k, t, bb, right, left in ex["lines"]:
         t = " ".join(t.split())
+        t = re.sub(r"(\d[\d\-–]*)\(\)", r"(\1)", t)  # "1951-2005()" → "(1951-2005)"
         if k == "h":
             if cur: paras.append(cur); cur = ""
-            paras.append("§§" + t); continue
-        indent = right - bb[2] > 6
-        if indent and cur: paras.append(cur); cur = ""
+            paras.append("§§" + t); prev = None; continue
+        ind = right - bb[2]
+        if cur and prev:
+            ended = bool(re.search(r"[.!?:\"”״׳'…]$", cur))
+            short = prev[0] - prev[2] > 12  # השורה הקודמת לא הגיעה לקצה הטור
+            same_edge = prev[1] == left and abs(prev[0] - bb[0]) < 8  # אותו קצה שמאלי = עטיפה סביב תמונה, לא סוף פסקה
+            if 6 < ind <= 16:
+                new = ended or short  # הזחת פסקה רגילה
+            else:  # בלי הזחה, או הזחה גדולה (עטיפה סביב תמונה מימין)
+                new = ended and short and not same_edge
+            if new: paras.append(cur); cur = ""
         if cur.endswith("־") or cur.endswith("-"): cur += t
         else: cur = (cur + " " + t).strip()
-        if bb[0] - left > 12 and re.search(r"[.!?:\"”׳']$", t):  # short last line
-            paras.append(cur); cur = ""
+        prev = (bb[0], left, left)
     if cur: paras.append(cur)
     return paras
 
