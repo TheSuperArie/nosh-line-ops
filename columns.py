@@ -1003,8 +1003,8 @@ def file_mail(msgid: str, keep_inbox: bool = False) -> None:
 
 
 def send_mail(subject: str, body_html: str, attachment: str | None = None, to: str | None = None,
-              bcc: list | None = None, keep_inbox: bool = False, label: bool = True) -> None:
-    """attachment = נתיב אחד או רשימת נתיבים."""
+              bcc: list | None = None, keep_inbox: bool = False, label: bool = True, only_bcc: bool = False) -> None:
+    """attachment = נתיב אחד או רשימת נתיבים. only_bcc = נמסר רק לנמעני העותק הנסתר (אריה מקבל אישור נפרד ולא עותק שני)."""
     msg = EmailMessage()
     msg["Message-ID"] = make_msgid(domain="gmail.com")
     msg["From"] = f"טורי סוף השבוע <{GMAIL_USER}>"
@@ -1020,7 +1020,7 @@ def send_mail(subject: str, body_html: str, attachment: str | None = None, to: s
             msg.add_attachment(f.read(), maintype="application", subtype="pdf", filename=os.path.basename(att))
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
         s.login(GMAIL_USER, GMAIL_PASS)
-        s.send_message(msg)
+        s.send_message(msg, to_addrs=bcc if only_bcc and bcc else None)
     print("mail sent:", subject, "| to #", RECIPIENTS.index(to) if to in RECIPIENTS else 0,
           f"| bcc {len(bcc)}" if bcc else "", flush=True)
     if label and COLUMNS_LABEL and (to or GMAIL_USER).lower() == GMAIL_USER.lower():
@@ -1814,11 +1814,15 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
     head = f"<h3 style='margin:0'>טורי סוף השבוע {esc(title)}</h3>{how}<ol>{lst}</ol>"
     if note:
         head = f"<p style='background:#fff4d6;border-radius:8px;padding:6px 12px'>{esc(note)}</p>" + head
-    if share:  # לכל הקבוצה בעותק נסתר (אריה ב"אל"), במנות של עד 90
+    if share:  # לכל הקבוצה בעותק נסתר, במנות של עד 90. אריה מקבל במקום עותק - מייל אישור "נשלח לקבוצה" (01/01: שני מיילים זהים בלבלו)
         for i in range(0, len(GROUP), BCC_CHUNK):
-            send_mail(f"📰 {name}", head + "<p>שבת שלום!</p>", final, to=GMAIL_USER, bcc=GROUP[i:i + BCC_CHUNK])
+            send_mail(f"📰 {name}", head + "<p>שבת שלום!</p>", final, to=GMAIL_USER, bcc=GROUP[i:i + BCC_CHUNK], label=False, only_bcc=True)
         wk.setdefault("shared", []).append(f"{','.join(sorted(ids))}|{fmt}|{wk.get('rev', 0)}")
         save_state(state)
+        last = _last_build(wk)
+        mine = bool(last) and sorted(last[0]) == sorted(it["id"] for it in chosen)  # כבר יש לו אותו קובץ
+        send_mail(f"✓ נשלח לקבוצה ({len(GROUP)}) - טורי סוף השבוע {title}",
+                  receipt_html(wk, arts, skipped, [it["id"] for it in chosen], fmts, mine), None if mine else final, to=GMAIL_USER)
         return
     btn_css = ("display:inline-block;padding:10px 22px;border-radius:24px;color:#fff;font-weight:bold;"
                "font-size:16px;text-decoration:none;margin-left:8px")
@@ -1843,6 +1847,12 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
                      '<p style="color:#8a7a62;font-size:13px;margin:0">אותו קובץ בדיוק יישלח לכל הקבוצה בעותק נסתר.</p>')
     if tag:
         head = f"<p style='font-size:17px'><b>🔧 {esc(tag)}</b></p>" + head
+    if r == 0 and not to_addr and "S" not in parts[3:]:  # 08/01: בכותרת תמיד ברור ממה מדפיסים
+        if "F" in parts[3:] and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and not skipped:
+            wk["checked"] = sorted(set(wk.get("checked", [])) | {it["id"] for it in chosen})
+        st, line, color = status_line(wk, [it["id"] for it in chosen], skipped, fri)
+        tag = st + (f" ({tag})" if tag else "")
+        head = f"<p style='background:{color};border-radius:8px;padding:8px 12px;font-size:16px'><b>{line}</b></p>" + head
     send_mail(f"📰 {name}" + (f" - {tag}" if tag else ""),
               head + changes + ("" if to_addr else skip) + (report_html(recs) if recs else "") + share_btn + check_btn
               + ("" if to_addr else "<p>שבת שלום!</p>"), final, to=to)
@@ -1858,6 +1868,46 @@ def do_build(v: str | None = None, auto: bool = False, note: str = "", quiet: bo
 
 # ---------- אוטומטי בשישי (12/12): 10:30 בדיקה, 14:00 שליחה לקבוצה אם אריה לא שלח ----------
 AUTO_NOTE = "השבוע לא נעשה סריקה משנית על הקונטרס, אז ייתכנו טעויות קטנות."
+
+
+def is_checked(wk: dict, ids: list) -> bool:
+    """כל הטורים האלה עברו את הבדיקה של Claude (שישי 11:00)."""
+    return bool(ids) and set(ids) <= set(wk.get("checked", []))
+
+
+def status_line(wk: dict, ids: list, skipped: list, fri: date) -> tuple[str, str, str]:
+    """(תוספת לכותרת המייל, משפט בראש המייל, צבע) - לקובץ שנשלח לאריה."""
+    if skipped:
+        return "⚠️ חסרים טורים", f"⚠️ לא להדפיס עדיין: לא נכנסו {esc(', '.join(skipped))}.", "#fde2dc"
+    if is_checked(wk, ids):
+        return "✅ סופי - להדפסה", "✅ הקובץ הזה נבדק. ממנו מדפיסים.", "#dff3e0"
+    if datetime.now(IL_TZ) < datetime.combine(fri, datetime.min.time(), IL_TZ).replace(hour=11, minute=30):
+        return "⏳ לפני בדיקה", '⏳ הקובץ עוד לא נבדק. אחרי הבדיקה של שישי ב-11:00 יגיע מייל "סופי - להדפסה".', "#fff4d6"
+    return "לא נבדק", "הקובץ הזה לא עבר בדיקה, אז ייתכנו בו טעויות קטנות.", "#fff4d6"
+
+
+def receipt_html(wk: dict, arts: list, skipped: list, ids: list, fmts: list, mine: bool) -> str:
+    """אישור לאריה אחרי השליחה לקבוצה: מי קיבל ומה."""
+    ok = is_checked(wk, ids) and not skipped
+    rows = [(f"הקבוצה ({len(GROUP)})", f"{len(arts)} טורים, {' + '.join(fmts)}", datetime.now(IL_TZ).strftime("%H:%M"))]
+    lastr = {}
+    for b in wk.get("built", []):
+        if b.get("r", 0):
+            lastr[b["r"]] = b
+    for r_, b in sorted(lastr.items()):
+        if r_ < len(RECIPIENTS):
+            rows.append((RECIPIENTS[r_], f"{b.get('n')} טורים, {b.get('fmt')}", b.get("at", "")[11:16]))
+    for addr, writers, f_, _t in SUBS:
+        rows.append((addr, ", ".join(writers) + f", {f_}", "✓" if addr in wk.get("subs_sent", []) else "עוד לא נשלח"))
+    td = "style='border-bottom:1px solid #ddd;padding:5px 10px;text-align:right'"
+    tbl = "".join("<tr>" + "".join(f"<td {td}>{esc(str(c))}</td>" for c in row) + "</tr>" for row in rows)
+    return (f"<p style='background:{'#dff3e0' if ok else '#fff4d6'};border-radius:8px;padding:8px 12px;font-size:16px'><b>"
+            + ("✓ נשלחה לקבוצה הגרסה שנבדקה." if ok else "✓ נשלח לקבוצה. הקובץ לא עבר בדיקה.") + "</b></p>"
+            + (f"<p>⚠️ לא נכנסו: {esc(', '.join(skipped))}</p>" if skipped else "")
+            + f"<table style='border-collapse:collapse'><tr><th {td}>מי</th><th {td}>מה</th><th {td}>מתי</th></tr>{tbl}</table>"
+            + "<p>הטורים: " + esc(", ".join(a["writer"] for a in arts)) + "</p>"
+            + ("<p>זה אותו קובץ שכבר קיבלת במייל, אז הוא לא מצורף שוב.</p>" if mine else "<p>הקובץ מצורף.</p>")
+            + "<p style='color:#8a7a62;font-size:13px'>הקבוצה: " + esc(", ".join(GROUP)) + "</p>")
 
 
 def _last_build(wk: dict):
@@ -1923,7 +1973,7 @@ def auto_run(arg: str) -> None:
             do_build(f"{week}|{','.join(_all_ids(wk))}|A5|V{t}", auto=True, quiet=True)
             ids, fmt = _all_ids(load_state()["weeks"][week]), "A5"
         print(f"::notice title=AUTOSEND::{week} {fmt} {len(ids)} cols -> group ({len(GROUP)})", flush=True)
-        do_build(f"{week}|{','.join(ids)}|{fmt}|G{t}", auto=True, note=AUTO_NOTE)
+        do_build(f"{week}|{','.join(ids)}|{fmt}|G{t}", auto=True, note="" if is_checked(wk, ids) else AUTO_NOTE)
         return
     sys.exit(f"unknown auto {kind}")
 
@@ -2164,6 +2214,14 @@ def main() -> None:
         r = int(r or 0)
         wk = load_state()["weeks"][wk_date]
         _selection_mail(f"{wk_date}~{r}" if r else wk_date, wk, RECIPIENTS[r])
+    elif step == "checked":  # ידני (Claude): סימון שהטורים נבדקו, בלי מייל. arg = DATE[|i0,i1...]
+        wk_date, _, ids = arg.partition("|")
+        state = load_state()
+        wk = state["weeks"][wk_date]
+        new = [i for i in ids.split(",") if i] or _all_ids(wk)
+        wk["checked"] = sorted(set(wk.get("checked", [])) | set(new))
+        save_state(state)
+        print(f"::notice title=CHECKED::{wk_date} {len(wk['checked'])}", flush=True)
     elif step == "subs":  # ידני: שליחה למנויים הקבועים שעוד לא קיבלו. arg = DATE
         send_subs(arg or week_friday(datetime.now(IL_TZ)).isoformat(), late=True)
     elif step == "verify":
