@@ -676,6 +676,14 @@ def okn_is_tag(l):
     return l["bbox"][1] < 130 and any(20 < s["size"] < 30 and s["color"] == 0xffffff for s in l["spans"]) and 2 < len(t) < 30
 def okn_line_text(l, words):
     st = "".join(s["text"] for s in l["spans"])
+    if len(l["spans"]) > 1 and re.search(r"[A-Za-z]", st):  # 01/01 (פילבר): מילה באנגלית ("ב־DNA") הפכה את סדר הקטעים - מסדרים לפי מיקום
+        st, px = "", None
+        for s in sorted((s for s in l["spans"] if s["text"].strip()), key=lambda s: -s["bbox"][2]):
+            if st and px - s["bbox"][2] > 1 and not st.endswith((" ", "־")):
+                st += " "
+            st += s["text"] if s["text"].strip()[:1].isascii() and s["text"].strip()[:1].isalpha() else s["text"].strip()
+            px = s["bbox"][0]
+        st = re.sub(r"([A-Za-z])(?=[א-ת])", r"\1 ", st)
     if not re.search(r"\d|(^|\s)[-–](\s|$)|^\s*[.,:;!?]", st):  # בלי מספרים - טקסט הקטע עצמו (סדר לוגי נכון, גרשיים במקום)
         return st
     x0, y0, x1, y1 = l["bbox"]
