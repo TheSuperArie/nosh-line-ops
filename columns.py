@@ -1940,6 +1940,13 @@ def probe(arg: str) -> None:
                         if len(tx) > 2:
                             print(f"     B[{b[0]:.0f},{b[1]:.0f},{b[2]:.0f},{b[3]:.0f}] {tx[:170]}")
             continue
+        if url.startswith("OKNL:"):  # אבחון עולם קטן: כל שורה שחולצה לטור, עם המיקום שלה (עטיפה סביב תמונה וכו')
+            pdf, _, name = url[5:].partition("#")
+            ex = okn_extract(_okn_doc(pdf), requests.utils.unquote(name)) or {"lines": []}
+            print(f"\n===== OKNL {requests.utils.unquote(name)} page={ex.get('page')}")
+            for k, t, bb, cr, left in ex["lines"]:
+                print(f"  L{k} x{bb[0]:.0f}-{bb[2]:.0f} y{bb[1]:.0f} R{cr} l{left:.0f} | {t}")
+            continue
         if url.startswith("FB3D:"):  # אבחון: נתוני ספר דפדוף (3D FlipBook) בדף - בשביל עולם קטן
             st, page = fetch(url[5:], il=il)
             print(f"\n===== FB3D {url[5:]} st={st}")
