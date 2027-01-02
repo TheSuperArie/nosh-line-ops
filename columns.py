@@ -1259,6 +1259,29 @@ article { break-before: auto; margin-top: 7mm; border-top: 1.2pt solid #333; pad
 """
 
 
+# 02/01/2027: סימן מים - הסמל של AryeBuilds (אריה + A), אפור בהיר מאחורי הטקסט, בכל עמוד חוץ מהכריכה (@page cover).
+# צבע אטום ולא שקיפות, כדי שיודפס אותו דבר בכל מדפסת. WATERMARK = "" מבטל.
+WATERMARK = os.environ.get("COLUMNS_WATERMARK", "#ebebeb")
+WM_PATH = ("M537 153H717L1191 1101H906L845 969H748L627 1078 506 969H409L348 1101H63Z M464 453L559 433 627 512 695 433 790 453 "
+           "718 506 799 693 736 779 736 850 703 886 640 850 640 819 689 771 689 765H565V771L614 819V850L551 886 518 850 518 779 "
+           "455 693 536 506Z M419 537H497L377 721 497 916H413L287 722Z M835 537H757L877 721 757 916H841L967 722Z "
+           "M553 915L627 875 701 915 627 1056Z")
+WM_EYES = ("M492 634H551Q583 634 583 669V703Q571 677 552 677Q519 679 507 647Z "
+           "M762 634H703Q671 634 671 669V703Q683 677 702 677Q735 679 747 647Z")
+
+
+def watermark_css(fmt: str) -> str:
+    if not WATERMARK:
+        return ""
+    import base64
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="63 153 1128 948" width="1128" height="948"><g fill="{WATERMARK}">'
+           f'<path fill-rule="evenodd" d="{WM_PATH}"/><path d="{WM_EYES}"/></g></svg>')
+    uri = "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
+    size = "78mm" if fmt == "A5" else "115mm"
+    return (f'\n@page {{ background: url("{uri}") no-repeat center; background-size: {size} auto; }}\n'
+            "@page cover { background: none; }\n")
+
+
 # 12/12: תוכן העניינים חייב להיכנס בעמוד השער. אם לא נכנס - מקטינים בהדרגה (גופן, רווחים, קיצור כותרות ארוכות)
 TOC_LEVELS = [  # (גודל גופן בתוכן, מקסימום תווים בכותרת, דחיסת השער)
     (None, 0, 0), (8.2, 70, 0), (7.8, 58, 1), (7.4, 48, 1), (7.0, 40, 2), (6.6, 34, 2), (6.2, 28, 2)]
@@ -1274,7 +1297,7 @@ def _short(t: str, n: int) -> str:
 def build_html(arts: list, fmt: str, title: str, hdate: str, fri: date, pad: int = 0, lvl: int = 0,
                cover_only: bool = False, toc_on: bool = True) -> str:
     head_title = f"טורי סוף השבוע · {title}" if title else "טורי סוף השבוע"
-    css = CSS_COMMON + (CSS_A5 if fmt == "A5" else CSS_A4).replace("TITLE", head_title.replace('"', ""))
+    css = CSS_COMMON + (CSS_A5 if fmt == "A5" else CSS_A4).replace("TITLE", head_title.replace('"', "")) + watermark_css(fmt)
     fs, maxc, dense = TOC_LEVELS[min(lvl, len(TOC_LEVELS) - 1)]
     if fs:
         css += f".toc {{ font-size: {fs}pt; line-height: 1.25; }} .toc a {{ margin: 0.1mm 0; }} .toc .paper {{ margin: 1mm 0 0.3mm; }}"
