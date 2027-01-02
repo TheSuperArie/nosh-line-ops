@@ -75,7 +75,8 @@ for path, text in P.items():
         data = with_song(data)
         pre = P.get("/M1000@new")
         if pre:
-            v = tts(pre, rate="+8%", pitch="+6Hz")  # טיפה יותר עליז
+            # עם צליל = בשורה טובה, טיפה יותר עליז; בלי צליל (למשל הודעת מלחמה, 02/01/2027) = קול רגיל
+            v = tts(pre, rate="+8%", pitch="+6Hz") if P.get("_new_chime", True) else tts(pre)
             if v:
                 data = concat(good_news(v, P.get("_new_chime", True)), data)
     n.ym("FileAction", action="delete", what=f"ivr2:{path}.tts")
